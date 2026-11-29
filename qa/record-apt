@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+for arg; do
+  case "$arg" in
+    Dir::Etc::sourcelist=*)
+      source_file=${arg#*=}
+      if [[ -f "$source_file" ]] && grep -Eq 'packages\.sury\.org/php|ppa\.setup-php\.com/sury|setup-php-sury-mirrors' "$source_file"; then
+        cat "$source_file" >> /var/tmp/qa-sury-updates
+      fi ;;
+  esac
+done
+exec /usr/bin/apt-get "$@"
