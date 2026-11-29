@@ -1,0 +1,108 @@
+--- a/src/scripts/tools/ppa.sh
++++ b/src/scripts/tools/ppa.sh
+@@ -169,8 +169,10 @@
+ 
+ # Check for a binary OpenPGP public keyring readable by APT.
+ is_gpg_keyring() {
+-  [ -s "$1" ] && LC_ALL=C file -Lb -- "$1" | grep -Eiq '^(OpenPGP public key|PGP(/GPG)? (public key|key public ring))' &&
+-    gpg --batch --show-keys "$1" >/dev/null 2>&1
++  local keys
++  [ -s "$1" ] && LC_ALL=C file -Lb -- "$1" | grep -Eiq '^(OpenPGP public key|PGP(/GPG)? (public key|key public ring))' || return 1
++  keys=$(gpg --batch --with-colons --show-keys "$1" 2>/dev/null) || return 1
++  [[ -z "${2:-}" ]] || awk -F: -v signer="$2" '$1 == "fpr" && $10 ~ (signer "$") {found=1} END {exit !found}' <<< "$keys"
+ }
+ 
+ # Function to add a GPG key.
+@@ -197,11 +199,7 @@
+       (get -q -n "$input" "$url") || continue
+     fi
+     gpg --batch --yes --dearmor --output "$stage/key.gpg" "$input" >/dev/null 2>&1 || continue
+-    is_gpg_keyring "$stage/key.gpg" || continue
+-    if [[ -n "$signer" ]]; then
+-      gpg --batch --with-colons --show-keys "$stage/key.gpg" 2>/dev/null |
+-        awk -F: -v signer="$signer" '$1 == "fpr" && $10 ~ (signer "$") {found=1} END {exit !found}' || continue
+-    fi
++    is_gpg_keyring "$stage/key.gpg" "$signer" || continue
+     if [[ "$input" -ef "$key_file" ]] && { [[ "$key_file" = *.asc ]] || cmp -s "$input" "$stage/key.gpg"; }; then
+       return 0
+     fi
+@@ -259,19 +257,11 @@
+ # Function to check if a PPA and its lists exist
+ check_lists() {
+   local ppa=$1
+-  local primary=${2:-}
+-  local secondary=${3:-}
++  local pattern=${2:-${3:-}}
+   local match_file=
+   check_lists_file=
+-  if [ -n "$primary" ]; then
+-    match_file=$(grep -Elr "$primary" "$list_dir" 2>/dev/null | head -n 1)
+-  fi
+-  if [ -z "$match_file" ] && [ -n "$secondary" ]; then
+-    local candidate
+-    candidate=$(grep -Elr "$secondary" "$list_dir" 2>/dev/null | head -n 1)
+-    if [ -n "$candidate" ] && { [ -z "$primary" ] || grep -Eq "$primary" "$candidate"; }; then
+-      match_file="$candidate"
+-    fi
++  if [ -n "$pattern" ]; then
++    match_file=$(grep -Elr "$pattern" "$list_dir" 2>/dev/null | head -n 1)
+   fi
+   if [ -n "$match_file" ]; then
+     local list_count
+@@ -338,11 +328,7 @@
+   local list_format
+   list_format="$(get_sources_format)"
+   IFS='|' read -r primary_pattern secondary_pattern <<< "$(get_repo_patterns "$list_format" "$ppa_url" "$package_dist" "$branches")"
+-  if check_lists "$ppa" "$primary_pattern" "$secondary_pattern"; then
+-    return 0;
+-  else
+-    return 1;
+-  fi
++  check_lists "$ppa" "$primary_pattern" "$secondary_pattern" || return 1
+ }
+ 
+ # Function to remove a PPA.
+@@ -436,30 +422,31 @@
+     else
+       local mirror="$ppa_sp/sury/" managed_key="$key_dir/sury-$name-keyring.gpg" key output
+       local missing_key='(NO_PUBKEY|Missing key) ([[:xdigit:]]{16,64})'
+-      local -a legacy=() curl_opts=("${curl_opts[@]}" --connect-timeout 5 --max-time 15)
++      local -a curl_opts=("${curl_opts[@]}" --connect-timeout 5 --max-time 15)
+       if [ "$name" = apache2 ]; then
+         mirror="$ppa_sp/apache2/"
+         [ "${debug:-}" != debug ] || components="main/debug main"
+-      else
+-        legacy=(mirror+file:/etc/apt/setup-php-sury-mirrors.txt)
+       fi
+       local -a archive=("$ppa" "$primary" "$mirror")
+       local -a options=("$VERSION_CODENAME" "$components" "//${lp_ppa#*://}/$ppa/ubuntu" "//${lpc_ppa#*://}/$ppa/ubuntu"
+-                        "${primary%/}" "${mirror%/}" "${legacy[@]}")
+-      key="$managed_key"
+-      if ! is_gpg_keyring "$key"; then
+-        key="$key_dir/debsuryorg-archive-keyring.gpg"
+-        if ! is_gpg_keyring "$key"; then
+-          key="$managed_key"
+-          add_key "sury/$name" "$primary" "$VERSION_CODENAME" "${primary}apt.gpg" "$key" "$key_mirror"
+-        fi
++                        "${primary%/}" "${mirror%/}")
++      [ "$name" != php ] || options+=(mirror+file:/etc/apt/setup-php-sury-mirrors.txt)
++      local -a key_args=("sury/$name" "$primary" "$VERSION_CODENAME" "${primary}apt.gpg" "$managed_key" "$key_mirror")
++      local packaged_key="$key_dir/debsuryorg-archive-keyring.gpg"
++      if is_gpg_keyring "$managed_key"; then
++        key="$managed_key"
++      elif is_gpg_keyring "$packaged_key"; then
++        key="$packaged_key"
++      else
++        key="$managed_key"
++        add_key "${key_args[@]}"
+       fi && {
+         if output=$(LC_ALL=C add_list_with_fallback "${archive[@]}" "$key" "${options[@]}" 2>&1); then
+           [[ -z "$output" ]] || printf '%s\n' "$output"
+         else
+           printf '%s\n' "$output" >&2
+           [[ "$output" =~ $missing_key ]] &&
+-            add_key "sury/$name" "$primary" "$VERSION_CODENAME" "${primary}apt.gpg" "$managed_key" "$key_mirror" "${BASH_REMATCH[2]}" &&
++            add_key "${key_args[@]}" "${BASH_REMATCH[2]}" &&
+             add_list_with_fallback "${archive[@]}" "$managed_key" "${options[@]}"
+         fi
+       }

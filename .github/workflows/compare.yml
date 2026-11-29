@@ -1,0 +1,69 @@
+name: Compare published Sury helpers and cleanup
+on:
+  push:
+    branches: [test/review-sury-ppa-simplification]
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    name: ${{ matrix.revision }} on Ubuntu ${{ matrix.os }}
+    runs-on: ubuntu-${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04', '26.04']
+        revision: [published, draft]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: c9d9667bbc34ada6eda7ce566dbcfa5f7d06587f
+          path: action
+      - if: matrix.revision == 'draft'
+        run: git -C action apply --check ../simplify.patch && git -C action apply ../simplify.patch
+      - run: command -v apt-ftparchive || sudo apt-get install -y apt-utils
+      - name: Check single-pattern lookup and errexit
+        run: bash qa/lookup.sh
+      - name: Exercise key policy and registrar
+        run: bash qa/ppa-key-policy.sh
+      - name: Exercise signed archive selection
+        run: bash qa/selection.sh
+      - name: Exercise generic signed archives
+        run: bash qa/generic.sh
+      - name: Verify key rotation, warm migration and list markers
+        run: bash qa/recovery.sh
+      - name: Observe a signing-key change during an explicit refresh
+        run: bash qa/rotate-update.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.revision }}-${{ matrix.os }}
+          path: |
+            evidence/
+            generic-evidence/
+  debian:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [bookworm, trixie]
+        revision: [published, draft]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: c9d9667bbc34ada6eda7ce566dbcfa5f7d06587f
+          path: action
+      - if: matrix.revision == 'draft'
+        run: git -C action apply ../simplify.patch
+      - env:
+          DEBIAN_SUITE: ${{ matrix.os }}
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work "debian:$DEBIAN_SUITE-slim" bash -ec '
+            apt-get update -qq
+            apt-get install --no-install-recommends -y -qq apt-utils sudo curl python3 gnupg ca-certificates file
+            bash qa/debian.sh'
