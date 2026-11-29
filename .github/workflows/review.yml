@@ -1,0 +1,25 @@
+name: Inspect Sury cache and fallback edge cases
+on:
+  push:
+    branches: [test/review-sury-cache-states]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: b63043326b1ecdc9de8de3877f84f1c3eb50d7a5
+          path: action
+      - run: |
+          command -v apt-ftparchive || sudo apt-get install -y apt-utils
+          bash qa/observe.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: observations
+          path: evidence/
