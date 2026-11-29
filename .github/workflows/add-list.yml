@@ -1,0 +1,94 @@
+name: Validate every add_list caller
+on:
+  push:
+    branches: [test/sury-apache-bazel-800435de]
+permissions:
+  contents: read
+jobs:
+  caller:
+    name: ${{ matrix.caller }} on ${{ matrix.os }}
+    runs-on: ubuntu-${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04', '26.04']
+        caller: [kitware, bazel, blackfire, generic-ppa, apache, apache-fallback, apache-key-fallback, apache-keys-down, apache-archives-down, sury-php, sury-apache, mirror-php, mirror-php-debug, mirror-php-debug-control, mirror-apache, mirror-apache-debug]
+    env:
+      QA_CASE: ${{ matrix.caller }}
+      QA_OS: ${{ matrix.os }}
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: f1b72ebbd48b1197bed4ca2760897702c1663ecb
+          path: ppa
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 800435de30436a6ed1a2739797471dc0f3f57675
+          path: develop
+      - if: matrix.caller == 'mirror-php-debug-control'
+        run: |
+          command -v apt-ftparchive || sudo apt-get install -y apt-utils
+          bash qa/archive.sh
+      - name: Exercise callers using separate source files, keyrings and APT indexes
+        shell: bash
+        run: |
+          for ref in ppa develop; do
+            bash qa/caller.sh "$ref"
+          done
+          python3 qa/compare.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}-${{ matrix.caller }}
+          path: evidence/
+          if-no-files-found: error
+  debian:
+    name: Debian ${{ matrix.suite }} ${{ matrix.caller }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [bookworm, trixie]
+        caller: [apache, apache-fallback]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 800435de30436a6ed1a2739797471dc0f3f57675
+          path: develop
+      - env:
+          SUITE: ${{ matrix.suite }}
+          QA_CASE: ${{ matrix.caller }}
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work -e GITHUB_WORKSPACE=/work -e RUNNER_TEMP=/tmp -e QA_CASE -e QA_OS="$SUITE" "debian:$SUITE-slim" bash -ec '
+            apt-get -qq update
+            apt-get -qq install --no-install-recommends -y sudo gpg gpg-agent ca-certificates curl file python3
+            bash qa/caller.sh develop
+            python3 qa/compare.py develop'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: debian-${{ matrix.suite }}-${{ matrix.caller }}
+          path: evidence/
+  coverage:
+    needs: caller
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 800435de30436a6ed1a2739797471dc0f3f57675
+          path: develop
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+      - run: python3 qa/coverage.py
