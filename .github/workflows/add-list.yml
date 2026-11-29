@@ -1,0 +1,69 @@
+name: Validate every add_list caller
+on:
+  push:
+    branches: [test/add-list-callers-a8297ca0]
+permissions:
+  contents: read
+jobs:
+  caller:
+    name: ${{ matrix.caller }} on ${{ matrix.os }}
+    runs-on: ubuntu-${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04', '26.04']
+        caller: [kitware, bazel, bazel-current-key, blackfire, generic-ppa, apache, sury-php, sury-apache, mirror-php, mirror-php-debug, mirror-apache, mirror-apache-control, mirror-apache-debug-control]
+    env:
+      QA_CASE: ${{ matrix.caller }}
+      QA_OS: ${{ matrix.os }}
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: e8d43d139fbfbe401c32ef3a3a32e14075f20122
+          path: main
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 347f61dd47d16487f09ff672fa060e4fc4da3d4b
+          path: before
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: a8297ca0c96973ecef615154d2649f252e5de2b4
+          path: develop
+      - if: endsWith(matrix.caller, '-control')
+        run: |
+          command -v apt-ftparchive || sudo apt-get install -y apt-utils
+          bash qa/archive.sh
+      - name: Exercise callers using separate source files, keyrings and APT indexes
+        shell: bash
+        run: |
+          for ref in main before develop; do
+            bash qa/caller.sh "$ref"
+          done
+          python3 qa/compare.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}-${{ matrix.caller }}
+          path: evidence/
+          if-no-files-found: error
+  coverage:
+    needs: caller
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: a8297ca0c96973ecef615154d2649f252e5de2b4
+          path: develop
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+      - run: python3 qa/coverage.py
