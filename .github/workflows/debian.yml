@@ -1,0 +1,28 @@
+name: Remove restored Launchpad PHP mirror entries on Debian
+on:
+  push:
+    branches: [test/debian-retired-php-mirror]
+permissions:
+  contents: read
+jobs:
+  migrate:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [bookworm, trixie]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 1bca36cbd1ba7cfe46f6b7ac444d360f5ec07917
+          path: action
+      - env:
+          SUITE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work "debian:$SUITE-slim" bash -ec '
+            apt-get update -qq
+            apt-get install --no-install-recommends -y -qq apt-utils sudo curl python3 gnupg ca-certificates file
+            bash qa/debian.sh'
