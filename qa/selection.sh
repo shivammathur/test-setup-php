@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -eo pipefail
+set -Ee -o pipefail
+trap 'echo "::error::Selection test failed on line $LINENO during ${state:-init}/${route:-init}"' ERR
 . /etc/os-release
 . "$GITHUB_WORKSPACE/action/src/scripts/unix.sh"
 . "$GITHUB_WORKSPACE/action/src/scripts/tools/ppa.sh"
@@ -24,7 +25,7 @@ for host in primary/php mirror/sury; do
   mkdir -p "$packages" "$archive/pool" "$root/package/DEBIAN"
   if [[ "$host" = primary/php ]]; then ver=1; else ver=2; fi
   printf 'Package: sury-qa\nVersion: %s\nArchitecture: amd64\nMaintainer: QA <qa@example.invalid>\nDescription: Repository selection fixture\n' "$ver" > "$root/package/DEBIAN/control"
-  dpkg-deb --build "$root/package" "$archive/pool/sury-qa_${ver}_amd64.deb"
+  dpkg-deb --root-owner-group --build "$root/package" "$archive/pool/sury-qa_${ver}_amd64.deb"
   (cd "$archive" && apt-ftparchive packages pool > "$packages/Packages")
   gzip -c "$packages/Packages" > "$packages/Packages.gz"
   apt-ftparchive -o "APT::FTPArchive::Release::Codename=$VERSION_CODENAME" -o "APT::FTPArchive::Release::Suite=$VERSION_CODENAME" -o APT::FTPArchive::Release::Architectures=amd64 -o APT::FTPArchive::Release::Components=main release "$dist" > "$root/Release"
