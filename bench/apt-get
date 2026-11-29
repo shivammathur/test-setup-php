@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+if [[ "$1" != update ]]; then exec /usr/bin/apt-get "$@"; fi
+target=all-sources
+for arg; do
+  case "$arg" in
+    Dir::Etc::sourcelist=*)
+      source_file=${arg#*=}
+      if [[ -f "$source_file" ]]; then
+        target=$(awk '/^URIs:/ {print $2} /^deb / {for(i=2;i<=NF;i++) if ($i ~ /^https?:/) print $i}' "$source_file" | sort -u | paste -sd, -)
+      fi ;;
+  esac
+done
+trace=/var/tmp/ppa-benchmark
+/usr/bin/apt-get "$@" > "$trace/output" 2>&1
+rc=$?
+error=0
+if [[ "$rc" != 0 ]] || grep -Eq '^(Err:|E:|W: Failed to fetch|W: Some index files failed)' "$trace/output"; then error=1; fi
+printf '%s\t%s\n' "$target" "$error" >> "$trace/calls"
+cat "$trace/output" >> "$trace/apt.log"
+cat "$trace/output"
+exit "$rc"
