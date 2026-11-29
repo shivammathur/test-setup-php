@@ -1,0 +1,195 @@
+name: Verify on-demand Sury archive selection
+on:
+  push:
+    branches: [test/selected-sury-key-refresh]
+permissions:
+  contents: read
+jobs:
+  recovery:
+    name: Key rotation and list markers on ${{ matrix.os }}
+    runs-on: ubuntu-${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04', '26.04']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 5322a4327a7c6ff1279b6f5432650e73ae6cd708
+          path: action
+      - run: command -v apt-ftparchive || sudo apt-get install -y apt-utils
+      - run: bash qa/recovery.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recovery-${{ matrix.os }}
+          path: evidence/
+  selected-update:
+    name: Selected ${{ matrix.route }} key recovery on ${{ matrix.os }}
+    runs-on: ubuntu-${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04', '26.04']
+        route: [primary, mirror]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 5322a4327a7c6ff1279b6f5432650e73ae6cd708
+          path: action
+      - run: command -v apt-ftparchive || sudo apt-get install -y apt-utils
+      - name: Rotate each archive key and verify the selected source
+        env:
+          QA_ROUTE: ${{ matrix.route }}
+        run: |
+          QA_ARCHIVE=php bash qa/rotate-update.sh
+          QA_ARCHIVE=apache2 bash qa/rotate-update.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: targeted-${{ matrix.os }}-${{ matrix.route }}
+          path: evidence/
+  selection:
+    name: Signed indexes and packages on ${{ matrix.os }}
+    runs-on: ubuntu-${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04', '26.04']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 5322a4327a7c6ff1279b6f5432650e73ae6cd708
+          path: action
+      - run: command -v apt-ftparchive || sudo apt-get install -y apt-utils
+      - run: bash qa/lookup.sh
+      - run: bash qa/selection.sh
+      - name: Verify key lookup and fallback isolation
+        run: bash qa/ppa-key-policy.sh
+      - name: Verify an unrelated Launchpad key with SKS
+        run: bash qa/live-launchpad-key.sh
+  on-demand:
+    name: PHP ${{ matrix.php }} on ${{ matrix.os }} without archive access
+    runs-on: ubuntu-${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04']
+        php: ['5.4', '7.1']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 5322a4327a7c6ff1279b6f5432650e73ae6cd708
+          path: action
+      - run: |
+          sudo install -m 755 qa/record-apt /usr/local/sbin/apt-get
+          sudo touch /var/tmp/qa-sury-updates
+          printf 'Acquire::https::Proxy::packages.sury.org "http://127.0.0.1:1";\nAcquire::https::Proxy::ppa.setup-php.com "http://127.0.0.1:1";\n' | sudo tee /etc/apt/apt.conf.d/98sury-qa
+      - uses: ./action
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer
+        env:
+          update: 'true'
+          fail_fast: 'true'
+      - env:
+          PHP_LINE: ${{ matrix.php }}
+        run: |
+          php -r 'exit(PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION === getenv("PHP_LINE") ? 0 : 1);'
+          composer --version
+          test ! -s /var/tmp/qa-sury-updates
+  live:
+    name: Live PHP on ${{ matrix.os }} from ${{ matrix.state }} via ${{ matrix.route }}
+    runs-on: ubuntu-${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04', '26.04']
+        state: [none, launchpad, launchpad-mirror, sury, sury-mirror]
+        route: [primary, fallback, keys-down]
+    env:
+      UBUNTU_VERSION: ${{ matrix.os }}
+      START_STATE: ${{ matrix.state }}
+      ROUTE: ${{ matrix.route }}
+      LC_ALL: C
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 5322a4327a7c6ff1279b6f5432650e73ae6cd708
+          path: action
+      - run: |
+          bash qa/prepare.sh
+          sudo install -m 755 qa/record-apt /usr/local/sbin/apt-get
+          sudo touch /var/tmp/qa-sury-updates
+      - if: matrix.route == 'keys-down'
+        run: bash qa/keys-down.sh
+      - if: matrix.os == '24.04' && matrix.state == 'none' && matrix.route == 'keys-down'
+        name: Verify the shared Sury source helper on Debian
+        run: docker run --rm -v "$PWD/action:/action:ro" -v "$PWD/qa:/qa:ro" debian:bookworm-slim bash /qa/debian-keys-down.sh
+      - uses: ./action
+        if: matrix.route != 'keys-down'
+        with:
+          php-version: '8.2'
+          tools: none
+          extensions: redis
+        env:
+          update: 'true'
+          use_builds_cache: 'false'
+          fail_fast: 'true'
+      - if: matrix.route != 'keys-down'
+        run: bash qa/live.sh
+  extension:
+    name: First missing extension after a cached PHP restore
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 5322a4327a7c6ff1279b6f5432650e73ae6cd708
+          path: action
+      - run: |
+          sudo install -m 755 qa/record-apt /usr/local/sbin/apt-get
+          sudo touch /var/tmp/qa-sury-updates
+      - uses: ./action
+        with:
+          php-version: '8.0'
+          tools: none
+        env:
+          update: 'true'
+          use_builds_cache: 'true'
+          fail_fast: 'true'
+      - run: |
+          test ! -s /var/tmp/qa-sury-updates
+          test ! -e "$(php-config8.0 --extension-dir)/rdkafka.so"
+      - uses: ./action
+        with:
+          php-version: '8.0'
+          extensions: rdkafka
+          tools: none
+        env:
+          fail_fast: 'true'
+      - run: |
+          test -s /var/tmp/qa-sury-updates
+          php -r 'exit(extension_loaded("rdkafka") ? 0 : 1);'
+          dpkg-query -W php8.0-rdkafka
+          # shellcheck disable=SC2016
+          mapfile -t urls < <(apt-get indextargets --no-release-info --format '$(REPO_URI)' 'Identifier: Packages' | grep -E 'ondrej/php/ubuntu|packages\.sury\.org/php|ppa\.setup-php\.com/sury|setup-php-sury-mirrors' | sort -u)
+          test "${#urls[@]}" = 1
+          test "${urls[0]}" = 'https://packages.sury.org/php/' || test "${urls[0]}" = 'https://ppa.setup-php.com/sury/'
