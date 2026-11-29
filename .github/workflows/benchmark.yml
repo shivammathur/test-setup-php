@@ -1,0 +1,38 @@
+name: Benchmark Ubuntu PHP APT helpers
+on:
+  push:
+    branches: [test/sury-selected-archive-retry]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: Ubuntu ${{ matrix.os }} pair ${{ matrix.pair }}
+    runs-on: ubuntu-${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['22.04', '24.04', '26.04']
+        pair: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: e8d43d139fbfbe401c32ef3a3a32e14075f20122
+          path: main
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 2ca46fbaafe844ea80f9950a9d8365b7dbacc985
+          path: develop
+      - name: Run both revisions against live archives
+        env:
+          PAIR: ${{ matrix.pair }}
+        run: bash bench/pair.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apt-benchmark-${{ matrix.os }}-${{ matrix.pair }}
+          path: results/
+          retention-days: 14
