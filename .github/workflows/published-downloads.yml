@@ -1,0 +1,21 @@
+name: Verify published Windows dependency downloads
+on:
+  push:
+    branches: [test/winlibs-six-dependencies-20261201]
+    paths: [published-downloads.json]
+permissions:
+  contents: read
+jobs:
+  downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify public ZIPs and dependency indexes
+        run: python3 scripts/verify-downloads.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-downloads
+          path: download-results.json
+          if-no-files-found: error
