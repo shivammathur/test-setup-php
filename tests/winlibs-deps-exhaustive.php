@@ -1049,6 +1049,7 @@ function assert_intl_userland_manifest(): void
         'collator_set_strength',
         'collator_sort',
         'collator_sort_with_sort_keys',
+        ...(PHP_VERSION_ID >= 80700 ? ['collator_get_rules'] : []),
     ]);
     assert_internal_function_manifest('intl date formatter', 'datefmt_', [
         'datefmt_create',
@@ -1112,12 +1113,12 @@ function assert_intl_userland_manifest(): void
         'grapheme_strrpos',
         'grapheme_strstr',
         'grapheme_substr',
+        ...(PHP_VERSION_ID >= 80600 ? ['grapheme_strrev'] : []),
     ], [
         'grapheme_levenshtein',
         'grapheme_str_split',
-        'grapheme_strrev',
     ]);
-    assert_internal_function_manifest('intl locale', 'locale_', [
+    $localeFunctions = [
         'locale_accept_from_http',
         'locale_canonicalize',
         'locale_compose',
@@ -1136,7 +1137,34 @@ function assert_intl_userland_manifest(): void
         'locale_lookup',
         'locale_parse',
         'locale_set_default',
-    ], [
+    ];
+    $localeMethods = [
+        'acceptFromHttp',
+        'canonicalize',
+        'composeLocale',
+        'filterMatches',
+        'getAllVariants',
+        'getDefault',
+        'getDisplayLanguage',
+        'getDisplayName',
+        'getDisplayRegion',
+        'getDisplayScript',
+        'getDisplayVariant',
+        'getKeywords',
+        'getPrimaryLanguage',
+        'getRegion',
+        'getScript',
+        'lookup',
+        'parseLocale',
+        'setDefault',
+    ];
+    if (PHP_VERSION_ID >= 80600) {
+        $localeFunctions[] = 'locale_get_display_keyword';
+        $localeFunctions[] = 'locale_get_display_keyword_value';
+        $localeMethods[] = 'getDisplayKeyword';
+        $localeMethods[] = 'getDisplayKeywordValue';
+    }
+    assert_internal_function_manifest('intl locale', 'locale_', $localeFunctions, [
         'locale_add_likely_subtags',
         'locale_is_right_to_left',
         'locale_minimize_subtags',
@@ -1190,25 +1218,47 @@ function assert_intl_userland_manifest(): void
         'transliterator_get_error_message',
         'transliterator_list_ids',
         'transliterator_transliterate',
+        ...(PHP_VERSION_ID >= 80700 ? ['transliterator_to_rules'] : []),
     ]);
     assert_internal_function_manifest('intl idn', 'idn_', [
         'idn_to_ascii',
         'idn_to_utf8',
     ]);
 
-    assert_class_method_manifest(Collator::class, ['__construct', 'asort', 'compare', 'create', 'getAttribute', 'getErrorCode', 'getErrorMessage', 'getLocale', 'getSortKey', 'getStrength', 'setAttribute', 'setStrength', 'sort', 'sortWithSortKeys']);
+    assert_class_method_manifest(Collator::class, ['__construct', 'asort', 'compare', 'create', 'getAttribute', 'getErrorCode', 'getErrorMessage', 'getLocale', 'getSortKey', 'getStrength', 'setAttribute', 'setStrength', 'sort', 'sortWithSortKeys', ...(PHP_VERSION_ID >= 80700 ? ['getRules'] : [])]);
     assert_class_method_manifest(NumberFormatter::class, ['__construct', 'create', 'format', 'formatCurrency', 'getAttribute', 'getErrorCode', 'getErrorMessage', 'getLocale', 'getPattern', 'getSymbol', 'getTextAttribute', 'parse', 'parseCurrency', 'setAttribute', 'setPattern', 'setSymbol', 'setTextAttribute']);
     assert_class_method_manifest(IntlDateFormatter::class, ['__construct', 'create', 'format', 'formatObject', 'getCalendar', 'getCalendarObject', 'getDateType', 'getErrorCode', 'getErrorMessage', 'getLocale', 'getPattern', 'getTimeType', 'getTimeZone', 'getTimeZoneId', 'isLenient', 'localtime', 'parse', 'setCalendar', 'setLenient', 'setPattern', 'setTimeZone'], ['parseToCalendar']);
-    assert_class_method_manifest(IntlDatePatternGenerator::class, ['__construct', 'create', 'getBestPattern']);
+    $datePatternGeneratorMethods = ['__construct', 'create', 'getBestPattern'];
+    if (PHP_VERSION_ID >= 80600) {
+        $datePatternGeneratorMethods[] = 'getBaseSkeleton';
+        $datePatternGeneratorMethods[] = 'getSkeleton';
+    }
+    assert_class_method_manifest(IntlDatePatternGenerator::class, $datePatternGeneratorMethods);
     assert_class_method_manifest(MessageFormatter::class, ['__construct', 'create', 'format', 'formatMessage', 'getErrorCode', 'getErrorMessage', 'getLocale', 'getPattern', 'parse', 'parseMessage', 'setPattern']);
     assert_class_method_manifest(Normalizer::class, ['getRawDecomposition', 'isNormalized', 'normalize']);
-    assert_class_method_manifest(Locale::class, ['acceptFromHttp', 'canonicalize', 'composeLocale', 'filterMatches', 'getAllVariants', 'getDefault', 'getDisplayLanguage', 'getDisplayName', 'getDisplayRegion', 'getDisplayScript', 'getDisplayVariant', 'getKeywords', 'getPrimaryLanguage', 'getRegion', 'getScript', 'lookup', 'parseLocale', 'setDefault'], ['addLikelySubtags', 'isRightToLeft', 'minimizeSubtags']);
+    assert_class_method_manifest(Locale::class, $localeMethods, ['addLikelySubtags', 'isRightToLeft', 'minimizeSubtags']);
     assert_class_method_manifest(IntlCalendar::class, intl_calendar_methods(), intl_calendar_optional_methods());
     assert_class_method_manifest(IntlGregorianCalendar::class, array_values(array_unique(array_merge(intl_calendar_methods(), ['getGregorianChange', 'isLeapYear', 'setGregorianChange']))), array_values(array_unique(array_merge(intl_calendar_optional_methods(), ['createFromDate', 'createFromDateTime']))));
     assert_class_method_manifest(IntlTimeZone::class, ['__construct', 'countEquivalentIDs', 'createDefault', 'createEnumeration', 'createTimeZone', 'createTimeZoneIDEnumeration', 'fromDateTimeZone', 'getCanonicalID', 'getDSTSavings', 'getDisplayName', 'getEquivalentID', 'getErrorCode', 'getErrorMessage', 'getGMT', 'getID', 'getIDForWindowsID', 'getOffset', 'getRawOffset', 'getRegion', 'getTZDataVersion', 'getUnknown', 'getWindowsID', 'hasSameRules', 'toDateTimeZone', 'useDaylightTime'], ['getIanaID']);
     assert_class_method_manifest(ResourceBundle::class, ['__construct', 'count', 'create', 'get', 'getErrorCode', 'getErrorMessage', 'getIterator', 'getLocales']);
-    assert_class_method_manifest(Transliterator::class, ['__construct', 'create', 'createFromRules', 'createInverse', 'getErrorCode', 'getErrorMessage', 'listIDs', 'transliterate']);
-    assert_class_method_manifest(Spoofchecker::class, ['__construct', 'areConfusable', 'isSuspicious', 'setAllowedLocales', 'setChecks', 'setRestrictionLevel'], ['setAllowedChars']);
+    assert_class_method_manifest(Transliterator::class, ['__construct', 'create', 'createFromRules', 'createInverse', 'getErrorCode', 'getErrorMessage', 'listIDs', 'transliterate', ...(PHP_VERSION_ID >= 80700 ? ['toRules'] : [])]);
+    $spoofcheckerMethods = ['__construct', 'areConfusable', 'isSuspicious', 'setAllowedLocales', 'setChecks', 'setRestrictionLevel'];
+    if (PHP_VERSION_ID >= 80600) {
+        $spoofcheckerMethods[] = 'getSkeleton';
+        if (version_compare(INTL_ICU_VERSION, '74.0', '>=')) {
+            $spoofcheckerMethods[] = 'areBidiConfusable';
+            $spoofcheckerMethods[] = 'getBidiSkeleton';
+        }
+    }
+    if (PHP_VERSION_ID >= 80700) {
+        $spoofcheckerMethods[] = 'getRestrictionLevel';
+        assert_class_method_manifest(IntlNumberFormatter::class, ['__construct', 'createFromSkeleton', 'format', 'toSkeleton', 'getErrorCode', 'getErrorMessage']);
+        assert_class_method_manifest(IntlRelativeDateTimeFormatter::class, ['__construct', 'format', 'formatNumeric', 'combineDateAndTime', 'getErrorCode', 'getErrorMessage']);
+    }
+    if (PHP_VERSION_ID >= 80600) {
+        assert_class_method_manifest(IntlNumberRangeFormatter::class, ['__construct', 'createFromSkeleton', 'format', 'getErrorCode', 'getErrorMessage']);
+    }
+    assert_class_method_manifest(Spoofchecker::class, $spoofcheckerMethods, ['setAllowedChars']);
     assert_class_method_manifest(IntlBreakIterator::class, intl_break_iterator_methods());
     assert_class_method_manifest(IntlRuleBasedBreakIterator::class, array_values(array_unique(array_merge(intl_break_iterator_methods(), ['getBinaryRules', 'getRuleStatus', 'getRuleStatusVec', 'getRules']))));
     assert_class_method_manifest(IntlCodePointBreakIterator::class, array_values(array_unique(array_merge(array_diff(intl_break_iterator_methods(), ['__construct']), ['getLastCodePoint']))));
@@ -1944,6 +1994,29 @@ function test_intl_locale_grapheme_normalizer_char_idn(): void
         assert_contains('Latin', Locale::getDisplayScript('sr_Latn_RS', 'en_US'), 'Locale display script should include Latin');
         assert_true(is_string(Locale::getDisplayVariant('sl_IT_NEDIS', 'en_US')), 'Locale display variant should return a string');
         assert_contains('English', Locale::getDisplayName('en_US', 'en_US'), 'Locale display name should include English');
+        if (method_exists(Locale::class, 'getDisplayKeyword')) {
+            $displayKeyword = Locale::getDisplayKeyword('calendar', 'en');
+            assert_true(
+                is_string($displayKeyword) && str_contains($displayKeyword, 'Calendar'),
+                'Locale display keyword should localize the calendar keyword'
+            );
+            assert_same(
+                $displayKeyword,
+                locale_get_display_keyword('calendar', 'en'),
+                'Procedural and object-oriented display keyword APIs should agree'
+            );
+
+            $displayKeywordValue = Locale::getDisplayKeywordValue('de_DE@calendar=gregorian', 'calendar', 'en');
+            assert_true(
+                is_string($displayKeywordValue) && str_contains($displayKeywordValue, 'Gregorian'),
+                'Locale display keyword value should localize the Gregorian calendar'
+            );
+            assert_same(
+                $displayKeywordValue,
+                locale_get_display_keyword_value('de_DE@calendar=gregorian', 'calendar', 'en'),
+                'Procedural and object-oriented display keyword value APIs should agree'
+            );
+        }
         assert_same(['POSIX'], Locale::getAllVariants('en_US_POSIX'), 'Locale variants should include POSIX');
         assert_true(Locale::filterMatches('de-DE', 'de'), 'Locale filter should match a broader locale range');
         assert_same('en_US', Locale::lookup(['en_US', 'fr_FR'], 'en-US-x-private'), 'Locale lookup should pick en_US');
@@ -1983,7 +2056,7 @@ function test_intl_locale_grapheme_normalizer_char_idn(): void
         if (function_exists('grapheme_levenshtein')) {
             assert_same(0, grapheme_levenshtein("e\u{0301}", "\u{00E9}"), 'grapheme_levenshtein should compare canonically equivalent text');
         }
-        if (function_exists('grapheme_strrev')) {
+        if (PHP_VERSION_ID >= 80600) {
             assert_same("e\u{0301}faC", grapheme_strrev($combining), 'grapheme_strrev should reverse grapheme clusters');
         }
 
@@ -2044,6 +2117,38 @@ function test_intl_locale_grapheme_normalizer_char_idn(): void
 
 function test_intl_collator_number_message_date(): void
 {
+    if (PHP_VERSION_ID >= 80600) {
+        $range = IntlNumberRangeFormatter::createFromSkeleton('precision-integer', 'en_US', IntlNumberRangeFormatter::COLLAPSE_AUTO, IntlNumberRangeFormatter::IDENTITY_FALLBACK_RANGE);
+        $formatted = $range->format(2, 4);
+        assert_true(str_contains($formatted, '2') && str_contains($formatted, '4'), 'Number range formatter should render both endpoints');
+    }
+    if (PHP_VERSION_ID >= 80700) {
+        $number = IntlNumberFormatter::createFromSkeleton('precision-integer', 'en_US');
+        assert_true($number instanceof IntlNumberFormatter, 'Number skeleton should construct a formatter');
+        assert_same('12', $number->format(12.3), 'Integer skeleton should round to an integer');
+        assert_same('precision-integer', $number->toSkeleton(), 'Number skeleton should round-trip');
+
+        $relative = new IntlRelativeDateTimeFormatter('en_US');
+        $day = IntlRelativeDateTimeFormatterUnit::Day;
+        assert_same('tomorrow', $relative->format(1, $day), 'English relative day should use the named day');
+        assert_contains('1 day', $relative->formatNumeric(1, $day), 'Numeric relative day should retain the offset');
+        assert_contains('10:00', $relative->combineDateAndTime('tomorrow', '10:00'), 'Combined relative date should retain the time');
+
+        $spanish = new Collator('es@collation=traditional');
+        $rules = $spanish->getRules();
+        assert_true(is_string($rules) && $rules !== '', 'Traditional Spanish collation should provide tailoring rules');
+        assert_same($rules, collator_get_rules($spanish), 'Procedural and object collation rules should match');
+
+        $trans = Transliterator::createFromRules('a > b;', Transliterator::FORWARD);
+        $rules = $trans->toRules();
+        assert_same($rules, transliterator_to_rules($trans), 'Procedural and object transliteration rules should match');
+        $copy = Transliterator::createFromRules($rules, Transliterator::FORWARD);
+        assert_same('b', $copy->transliterate('a'), 'Serialized transliteration rules should preserve behavior');
+
+        $spoof = new Spoofchecker();
+        $spoof->setRestrictionLevel(Spoofchecker::HIGHLY_RESTRICTIVE);
+        assert_same(Spoofchecker::HIGHLY_RESTRICTIVE, $spoof->getRestrictionLevel(), 'Restriction level should round-trip');
+    }
     $collator = Collator::create('en_US');
     assert_true($collator instanceof Collator, 'Collator::create should return Collator');
     assert_true($collator->compare('apple', 'banana') < 0, 'Collator should compare strings');
@@ -2142,6 +2247,10 @@ function test_intl_collator_number_message_date(): void
     $generator = IntlDatePatternGenerator::create('en_US');
     assert_true($generator instanceof IntlDatePatternGenerator, 'IntlDatePatternGenerator::create should return generator');
     assert_same('MMM d, y', $generator->getBestPattern('yMMMd'), 'IntlDatePatternGenerator should return best US pattern');
+    if (method_exists(IntlDatePatternGenerator::class, 'getSkeleton')) {
+        assert_same('MMMdd', IntlDatePatternGenerator::getSkeleton('dd/MMM'), 'IntlDatePatternGenerator should extract a skeleton');
+        assert_same('MMMd', IntlDatePatternGenerator::getBaseSkeleton('dd/MMM'), 'IntlDatePatternGenerator should extract a base skeleton');
+    }
 }
 
 function test_intl_calendar_timezone(): void
@@ -2408,6 +2517,30 @@ function test_intl_iterators_transliterator_spoof_resource_converter(): void
     assert_true(is_int($spoofError), 'Spoofchecker isSuspicious should set error code');
     assert_true($spoof->areConfusable('paypal', 'раураl', $spoofError), 'Spoofchecker should detect confusable strings');
     assert_true(is_int($spoofError), 'Spoofchecker areConfusable should set error code');
+    if (method_exists($spoof, 'getSkeleton')) {
+        assert_same(
+            $spoof->getSkeleton('c'),
+            $spoof->getSkeleton("с"),
+            'Spoofchecker skeletons should match for confusable Latin and Cyrillic characters'
+        );
+    }
+    if (method_exists($spoof, 'areBidiConfusable')) {
+        $leftToRightA = "A1א";
+        $leftToRightB = "Aא1";
+        assert_true(
+            $spoof->areBidiConfusable(Spoofchecker::LTR, $leftToRightA, $leftToRightB),
+            'Spoofchecker should detect left-to-right bidi confusables'
+        );
+        assert_false(
+            $spoof->areBidiConfusable(Spoofchecker::RTL, $leftToRightA, $leftToRightB),
+            'Spoofchecker should distinguish the same strings in right-to-left context'
+        );
+        assert_same(
+            $spoof->getBidiSkeleton(Spoofchecker::LTR, $leftToRightA),
+            $spoof->getBidiSkeleton(Spoofchecker::LTR, $leftToRightB),
+            'Spoofchecker bidi skeletons should match for left-to-right confusables'
+        );
+    }
     $spoof->setAllowedLocales('en');
     $spoof->setChecks(Spoofchecker::SINGLE_SCRIPT_CONFUSABLE | Spoofchecker::MIXED_SCRIPT_CONFUSABLE);
     $spoof->setRestrictionLevel(Spoofchecker::HIGHLY_RESTRICTIVE);
