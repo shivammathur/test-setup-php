@@ -1,5 +1,5 @@
 #define FOR_MSW
-#define NGHTTP2_STATICLIB
+#define NGHTTP2_NO_SSIZE_T
 #include <stdio.h>
 #include <string.h>
 #include <ffi.h>
