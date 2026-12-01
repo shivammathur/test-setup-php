@@ -1,0 +1,79 @@
+name: Winlibs dependency exhaustive QA
+
+on:
+  push:
+    branches:
+      - test/winlibs-six-dependencies-20261201
+    paths: [runtime-plan.json]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: winlibs-deps-exhaustive-qa-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_REPOSITORY: shivammathur/php-windows-builder
+  SOURCE_GITHUB_TOKEN: ${{ secrets.PHP_WINDOWS_BUILDER_TOKEN || secrets.GH_TOKEN || github.token }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: plan
+        run: echo "matrix=$(jq -c '[.[] | {php,runner,run_id,title}]' runtime-plan.json)" >> "$GITHUB_OUTPUT"
+  test:
+    needs: plan
+    name: ${{ matrix.php }} artifact QA
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+
+    steps:
+      - name: Checkout tests
+        uses: actions/checkout@v4
+
+      - name: Download PHP build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ env.SOURCE_GITHUB_TOKEN }}
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          run-id: ${{ matrix.run_id }}
+          name: artifacts
+          path: artifacts
+
+      - name: Run exhaustive Winlibs dependency suite
+        shell: pwsh
+        run: |
+          ./scripts/run-winlibs-deps-suite.ps1 `
+            -ArtifactsDirectory artifacts `
+            -ReportsDirectory reports `
+            -RunId '${{ matrix.run_id }}' `
+            -RunTitle '${{ matrix.title }}' `
+            -PhpTarget '${{ matrix.php }}'
+
+      - name: Test HTTP/2, character sets and image and ZIP decoding
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $row = @(Get-Content runtime-plan.json -Raw | ConvertFrom-Json | Where-Object run_id -eq '${{ matrix.run_id }}')
+          if ($row.Count -ne 1) { throw 'Expected exactly one runtime plan' }
+          $row[0] | ConvertTo-Json -Depth 6 | Set-Content row.json
+          New-Item reports -ItemType Directory -Force | Out-Null
+          ./scripts/test-six-libraries.ps1 -RuntimePlan row.json
+
+      - name: Upload exhaustive QA reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winlibs-deps-exhaustive-qa-${{ matrix.php }}-${{ matrix.run_id }}
+          path: reports
+          if-no-files-found: warn
