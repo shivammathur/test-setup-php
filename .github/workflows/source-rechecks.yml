@@ -1,0 +1,64 @@
+name: Recheck PHP source test failures with exact runtime artifacts
+on:
+  push:
+    branches: [test/winlibs-six-dependencies-20261201]
+    paths: [source-rechecks.json]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: plan
+        shell: bash
+        run: echo "matrix=$(jq -c '{include:map(del(.tests))}' source-rechecks.json)" >> "$GITHUB_OUTPUT"
+  recheck:
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.target }} ${{ matrix.arch }} ${{ matrix.ts }} ${{ matrix.opcache }} ${{ matrix.test_type }}
+    steps:
+      - name: Configure PHP source line endings
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          repository: shivammathur/php-windows-builder
+          run-id: ${{ matrix.run_id }}
+          artifact-ids: ${{ matrix.artifact_id }}
+          github-token: ${{ secrets.PHP_WINDOWS_BUILDER_TOKEN || secrets.GH_TOKEN || github.token }}
+          merge-multiple: true
+          path: artifacts
+      - uses: actions/checkout@v6
+        with:
+          repository: php/php-src
+          ref: ${{ matrix.source_sha }}
+          path: php-src
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/php-windows-builder
+          ref: ${{ matrix.builder_sha }}
+          path: builder
+      - name: Run the original source tests with the exact runtime
+        shell: pwsh
+        env:
+          RECHECK_ID: ${{ matrix.key }}
+        run: |
+          $row = @(Get-Content source-rechecks.json -Raw | ConvertFrom-Json | Where-Object key -eq $env:RECHECK_ID)
+          if ($row.Count -ne 1) { throw 'Missing source recheck row' }
+          $env:RECHECK_ROW = $row[0] | ConvertTo-Json -Depth 5 -Compress
+          ./scripts/recheck-source.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recheck-${{ matrix.target }}-${{ matrix.arch }}-${{ matrix.ts }}-${{ matrix.opcache }}-${{ matrix.test_type }}
+          path: reports
+          if-no-files-found: error
