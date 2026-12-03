@@ -1,0 +1,36 @@
+name: Check bundled Visual Studio Clang
+
+on: push
+
+permissions: {}
+
+jobs:
+  clang-path:
+    name: ${{ matrix.image }}
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2025, windows-2025-vs2026]
+    steps:
+      - name: Check clang-cl before and after selecting Visual Studio LLVM
+        shell: cmd
+        run: |
+          @echo off
+          for /f "delims=" %%V in ('vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do set "VSROOT=%%V"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+
+          for %%I in (clang-cl.exe) do set "BEFORE=%%~$PATH:I"
+          echo Before: %BEFORE%
+          clang-cl --version
+          if errorlevel 1 exit /b 1
+
+          set "PATH=%VCINSTALLDIR%Tools\Llvm\x64\bin;%PATH%"
+          for %%I in (clang-cl.exe) do set "AFTER=%%~$PATH:I"
+          echo After: %AFTER%
+          clang-cl --version
+          if errorlevel 1 exit /b 1
+          if /i not "%AFTER%"=="%VCINSTALLDIR%Tools\Llvm\x64\bin\clang-cl.exe" exit /b 1
