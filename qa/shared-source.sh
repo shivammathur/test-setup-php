@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# APT supports multiple repositories in one .list or .sources file.
+# A PHP migration must leave the independently administered repository usable.
+set -Eeo pipefail
+trap 'echo "Failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+. /etc/os-release
+. "$GITHUB_WORKSPACE/action/src/scripts/unix.sh"
+. "$GITHUB_WORKSPACE/action/src/scripts/tools/ppa.sh"
+format=$1
+runner=$RUNNER_MODE debug=release
+work=$(mktemp -d)
+chmod 755 "$work"
+export RUNNER_TEMP="$work"
+bash qa/archive.sh
+web="$work/qa-web"
+key="$web/keys/sury/php.gpg"
+cp "$key" "$web/sury/apt.gpg"
+list_dir="$work/sources" key_dir="$work/keyrings" sources_format=$format
+mkdir -p "$list_dir" "$key_dir" "$web"/{upstream,old/ondrej/php,launchpadcontent.net/ondrej/php,pks,api/~ondrej/+archive/ubuntu}
+for link in vendor upstream/php old/ondrej/php/ubuntu launchpadcontent.net/ondrej/php/ubuntu; do ln -s "$web/sury" "$web/$link"; done
+fp=$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1=="fpr"{print $10;exit}')
+printf '{"signing_key_fingerprint":"%s"}\n' "$fp" > "$web/api/~ondrej/+archive/ubuntu/php"
+cp "$key" "$web/pks/lookup"
+cp "$key" "$key_dir/debsuryorg-archive-keyring.gpg"
+base=http://127.0.0.1:18444
+sury="$base/upstream" ppa_sp="$base/old" sp="$base/alias" lpc_ppa="$base/launchpadcontent.net" lp_ppa="$base/launchpad"
+lp_api=("$base/api" "$base/api")
+sks=("$base")
+python3 -m http.server 18444 --bind 127.0.0.1 --directory "$web" > "$work/server.log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+curl -fsS --retry 5 --retry-connrefused "$base/vendor/apt.gpg" -o /dev/null
+ext=$(get_sources_extension "$format")
+shared="$list_dir/team-repositories.$ext"
+write_list "$format" seed/php "$ppa_sp/ondrej/php/ubuntu" "$VERSION_CODENAME" main "$key"
+write_list "$format" seed/vendor "$base/vendor" "$VERSION_CODENAME" main "$key"
+{ cat "$list_dir/seed-$ID-php-$VERSION_CODENAME.$ext"; echo; cat "$list_dir/seed-$ID-vendor-$VERSION_CODENAME.$ext"; } > "$shared"
+sudo rm -f "$list_dir"/seed-*
+evidence="$GITHUB_WORKSPACE/results/shared-$format"
+mkdir -p "$evidence"
+cp "$shared" "$evidence/before"
+sudo apt-get -o "Dir::Etc::sourcelist=$shared" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any update
+add_ppa ondrej/php
+cp -r "$list_dir" "$evidence/after"
+vendor_source=$(grep -Flr -- "$base/vendor" "$list_dir") || { echo 'Migration removed the unrelated signed vendor repository'; exit 1; }
+apt-get -o "Dir::Etc::sourcelist=$vendor_source" -o Dir::Etc::sourceparts=- indextargets --format '$(REPO_URI)' 'Identifier: Packages' | grep -Fx "$base/vendor/"
