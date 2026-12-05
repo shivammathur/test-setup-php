@@ -1,0 +1,133 @@
+name: Verify Composer cache and extension selection
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  composer:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    steps:
+      - name: Install previous release
+        uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Seed old and pinned scoped projects at the original install paths
+        shell: python {0}
+        run: |
+          import os, pathlib, hashlib, subprocess, json
+          home = pathlib.Path(os.environ['APPDATA'], 'Composer') if os.name == 'nt' else pathlib.Path.home() / '.composer'
+          def scoped(release):
+              return home / 'vendor/bin/_tools' / ('phpstan-' + hashlib.sha256(release.encode()).hexdigest())
+          for label, release in [('FLOAT', 'phpstan:1.12.*'), ('PIN', 'phpstan:1.12.29'), ('LATEST', 'phpstan:latest')]:
+              path = scoped(release)
+              with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as f:
+                  print(f'{label}_PROJECT={path}', file=f)
+              if label == 'LATEST': continue
+              path.mkdir(parents=True, exist_ok=True)
+              subprocess.run('composer require phpstan/phpstan:1.12.29 --no-interaction --no-plugins --no-scripts', cwd=path, shell=True, check=True)
+              manifest = path / 'composer.json'
+              data = json.loads(manifest.read_text())
+              data['scripts'] = {'pre-update-cmd': '@php -r "touch(\'updated\');"'}
+              manifest.write_text(json.dumps(data))
+      - name: Disable the shipped Windows mbstring extension
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $configs = php -r 'echo json_encode(array_merge([php_ini_loaded_file()], array_filter(array_map("trim", explode(",", (string)php_ini_scanned_files())))));' | ConvertFrom-Json
+          foreach ($config in $configs) {
+            $lines = Get-Content -LiteralPath $config
+            if ($lines -match '^\s*extension\s*=.*mbstring') {
+              $lines | Where-Object { $_ -notmatch '^\s*extension\s*=.*mbstring' } | Set-Content -LiteralPath $config
+            }
+          }
+          php -r 'exit(extension_loaded("mbstring") ? 1 : 0);'
+      - name: Refresh the floating tool and enable bundled mbstring on Windows
+        uses: shivammathur/setup-php@f9bd183eb5a29783cc21587e9dd06c3aebd1b297
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12
+          extensions: ${{ runner.os == 'Windows' && 'mbstring-stable' || 'mbstring' }}
+      - name: Check refreshed version and original path
+        shell: python {0}
+        run: |
+          import os, pathlib, shutil, subprocess
+          project = pathlib.Path(os.environ['FLOAT_PROJECT']).resolve()
+          assert (project / 'updated').is_file(), project
+          binary = pathlib.Path(shutil.which('phpstan')).resolve()
+          assert project in binary.parents, binary
+          output = subprocess.check_output('phpstan --version', shell=True, text=True)
+          print(output, binary)
+          assert '1.12.34' in output
+          subprocess.run(['php', '-r', 'exit(extension_loaded("mbstring") ? 0 : 1);'], check=True)
+      - name: Select exact version from cache
+        uses: shivammathur/setup-php@f9bd183eb5a29783cc21587e9dd06c3aebd1b297
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify exact install was reused
+        shell: python {0}
+        run: |
+          import os, pathlib, shutil, subprocess, json
+          project = pathlib.Path(os.environ['PIN_PROJECT']).resolve()
+          assert 'scripts' in json.loads((project/'composer.json').read_text())
+          assert not (project/'updated').exists(), project
+          binary = pathlib.Path(shutil.which('phpstan')).resolve()
+          assert project in binary.parents, binary
+          assert '1.12.29' in subprocess.check_output('phpstan --version', shell=True, text=True)
+      - name: Check PowerShell resolves the selected version
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ((Get-Alias phpstan).Definition -ne "$env:PIN_PROJECT\vendor\bin\phpstan.bat" -or (phpstan --version) -notmatch '1\.12\.29') { throw (Get-Alias phpstan).Definition }
+      - name: Resolve latest with Composer
+        uses: shivammathur/setup-php@f9bd183eb5a29783cc21587e9dd06c3aebd1b297
+        with:
+          php-version: '8.4'
+          tools: phpstan:latest
+      - name: Check the latest package and launcher
+        shell: python {0}
+        run: |
+          import os, pathlib, shutil
+          project = pathlib.Path(os.environ['LATEST_PROJECT']).resolve()
+          assert (project/'vendor/phpstan/phpstan/turbo-ext').is_dir(), project
+          assert project in pathlib.Path(shutil.which('phpstan')).resolve().parents
+  pecl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4']
+    steps:
+      - name: Exercise the PECL fallback without an apt package
+        env:
+          PHP: ${{ matrix.php }}
+        run: printf 'Package:\x20php%s-vld\nPin:\x20version *\nPin-Priority:\x20-1\n' "$PHP" | sudo tee /etc/apt/preferences.d/test-vld
+      - name: Install unversioned VLD
+        uses: shivammathur/setup-php@f9bd183eb5a29783cc21587e9dd06c3aebd1b297
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: vld
+          tools: none
+      - name: Check the installed module
+        run: |
+          php --ri vld
+          php -r 'exit(extension_loaded("vld") ? 0 : 1);'
+      - name: Request an explicit stable VLD release
+        id: stable
+        continue-on-error: true
+        uses: shivammathur/setup-php@f9bd183eb5a29783cc21587e9dd06c3aebd1b297
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: vld-stable
+          tools: none
+      - name: Check the explicit stability threshold
+        if: steps.stable.outcome != 'failure'
+        run: exit 1
