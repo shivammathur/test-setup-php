@@ -24,14 +24,17 @@ fp=$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1=="fpr"{print $10
 printf '{"signing_key_fingerprint":"%s"}\n' "$fp" > "$web/api/~ondrej/+archive/ubuntu/php"
 cp "$key" "$web/pks/lookup"
 cp "$key" "$key_dir/debsuryorg-archive-keyring.gpg"
-base=http://127.0.0.1:18444
+port=18444
+[[ "$format" != deb822 ]] || port=18447
+base="http://127.0.0.1:$port"
 sury="$base/upstream" ppa_sp="$base/old" sp="$base/alias" lpc_ppa="$base/launchpadcontent.net" lp_ppa="$base/launchpad"
 lp_api=("$base/api" "$base/api")
 sks=("$base")
-python3 -m http.server 18444 --bind 127.0.0.1 --directory "$web" > "$work/server.log" 2>&1 &
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$web" > "$work/server.log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true' EXIT
-curl -fsS --retry 5 --retry-connrefused "$base/vendor/apt.gpg" -o /dev/null
+trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+curl -fsS --retry 5 --retry-connrefused "$base/vendor/apt.gpg" -o "$work/served-key"
+cmp "$key" "$work/served-key"
 ext=$(get_sources_extension "$format")
 shared="$list_dir/team-repositories.$ext"
 write_list "$format" seed/php "$ppa_sp/ondrej/php/ubuntu" "$VERSION_CODENAME" main "$key"
@@ -42,7 +45,9 @@ evidence="$GITHUB_WORKSPACE/results/shared-$format"
 mkdir -p "$evidence"
 cp "$shared" "$evidence/before"
 sudo apt-get -o "Dir::Etc::sourcelist=$shared" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any update
-add_ppa ondrej/php
+# The main self-hosted downloader registers its own EXIT trap. Keep the
+# fixture server lifecycle in the parent while the action changes APT files.
+(add_ppa ondrej/php)
 cp -r "$list_dir" "$evidence/after"
 vendor_source=$(grep -Flr -- "$base/vendor" "$list_dir") || { echo 'Migration removed the unrelated signed vendor repository'; exit 1; }
 apt-get -o "Dir::Etc::sourcelist=$vendor_source" -o Dir::Etc::sourceparts=- indextargets --format '$(REPO_URI)' 'Identifier: Packages' | grep -Fx "$base/vendor/"

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-set -Eeo pipefail
-trap 'echo "Failure at $LINENO during ${archive:-setup}/${debug:-setup}" >&2' ERR
+set -eo pipefail
 . /etc/os-release
 . "$GITHUB_WORKSPACE/action/src/scripts/unix.sh"
 . "$GITHUB_WORKSPACE/action/src/scripts/tools/ppa.sh"
