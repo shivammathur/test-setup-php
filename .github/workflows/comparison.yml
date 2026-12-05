@@ -1,0 +1,121 @@
+name: Release comparison
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  examples:
+    name: ${{ matrix.ref }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ['2.40.0', '9ebeb73afdf94bfba0ca085a35d018c3d0126d7c']
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+
+      - name: Prepare an older scoped Composer installation
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          suffix=$(printf %s 'phpstan:1.12.*' | sha256sum | cut -d' ' -f1)
+          project="$HOME/.composer/vendor/bin/_tools/phpstan-$suffix"
+          mkdir -p "$project"
+          composer -d "$project" require phpstan/phpstan:1.12.29 --no-interaction --no-plugins --no-scripts
+      - name: Request a floating PHPStan release
+        if: runner.os == 'Linux'
+        uses: ./
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12
+      - name: Record which patch runs
+        if: runner.os == 'Linux'
+        run: phpstan --version
+
+      - name: Install a checksum-pinned PHPStan release
+        if: runner.os == 'Linux'
+        id: checksum
+        continue-on-error: true
+        uses: ./
+        with:
+          php-version: '8.4'
+          tools: 'phpstan:1.12.34@sha256:bcf234a8dc7613bca405323273918816c6795f13b9381d0c331e4bae71ee114f'
+
+      - name: Register and remove PHPUnit matchers by owner
+        if: runner.os == 'Linux'
+        run: |
+          echo "::add-matcher::$RUNNER_TOOL_CACHE/phpunit.json"
+          echo "::remove-matcher owner=phpunit::"
+      - name: Emit a diagnostic after removal
+        if: runner.os == 'Linux'
+        run: |
+          printf '1) ExampleTest::testValue\nFailed asserting that false is true.\n%s/README.md:1\n' "$GITHUB_WORKSPACE"
+
+      - name: Request VLD with only the PECL fallback available
+        if: runner.os == 'Linux'
+        run: |
+          printf 'Package: php8.4-vld\nPin: version *\nPin-Priority: -1\n' | sudo tee /etc/apt/preferences.d/test-vld
+      - name: Install unversioned VLD
+        if: runner.os == 'Linux'
+        id: vld
+        continue-on-error: true
+        uses: ./
+        with:
+          php-version: '8.4'
+          extensions: vld
+          tools: none
+      - name: Record VLD and checksum results
+        if: runner.os == 'Linux'
+        run: |
+          php -r 'var_dump(phpversion("vld"));'
+          echo "VLD=${{ steps.vld.outcome }} checksum=${{ steps.checksum.outcome }}"
+
+      - name: Install an older PHPStan PHAR
+        if: runner.os == 'Windows'
+        uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Select a newer PHPStan
+        if: runner.os == 'Windows'
+        uses: ./
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Show the command actually invoked
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Command phpstan | Format-List Name,CommandType,Definition
+          phpstan --version
+      - name: Request an impossible built-in JSON version
+        if: runner.os == 'Windows'
+        id: jsonpin
+        continue-on-error: true
+        uses: ./
+        with:
+          php-version: '8.4'
+          extensions: json-0.0.1
+          tools: none
+      - name: Request the shipped mbstring DLL
+        if: runner.os == 'Windows'
+        id: mbstring
+        continue-on-error: true
+        uses: ./
+        with:
+          php-version: '8.4'
+          extensions: mbstring-stable
+          tools: none
+      - name: Record Windows extension results
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          php -r 'var_dump(phpversion("json"), extension_loaded("mbstring"));'
+          Write-Output 'json=${{ steps.jsonpin.outcome }} mbstring=${{ steps.mbstring.outcome }}'
