@@ -1,0 +1,64 @@
+name: Verify PPA cleanup layouts
+on:
+  push:
+    branches: [test/ppa-cleanup-layouts-20261205]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      cases: ${{ steps.cases.outputs.cases }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: cases
+        run: echo "cases=$(python3 qa/matrix.py)" >> "$GITHUB_OUTPUT"
+  check:
+    name: ${{ matrix.name }} / ${{ matrix.revision }}
+    needs: matrix
+    runs-on: ${{ matrix.label }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.cases) }}
+    env:
+      DISTRO: ${{ matrix.distro }}
+      DIST_VERSION: ${{ matrix.version }}
+      ARCH: ${{ matrix.arch }}
+      REVISION: ${{ matrix.revision }}
+      RUNNER_MODE: ${{ matrix.image && 'self-hosted' || 'github' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash qa/bootstrap.sh
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: ${{ matrix.sha }}
+          path: action
+          persist-credentials: false
+      - name: Compare each signed archive migration
+        run: |
+          for format in deb deb822; do
+            for layout in custom alias managed symlink; do
+              rc=0
+              bash qa/shared-source.sh "$format" "$layout" > "results/$layout-$format.log" 2>&1 || rc=$?
+              printf '%s\t%s\n' "$layout-$format" "$rc" | tee -a results/outcomes.tsv
+            done
+          done
+          if [[ "$REVISION" == develop ]]; then
+            rc=0
+            bash qa/cleanup-forms.sh > results/forms.log 2>&1 || rc=$?
+            printf 'forms\t%s\n' "$rc" | tee -a results/outcomes.tsv
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}--${{ matrix.revision }}
+          path: results
+          if-no-files-found: error
+      - name: Check the observed outcomes
+        run: awk -F '\t' '$2 != 0 {print; failed=1} END {exit failed}' results/outcomes.tsv
