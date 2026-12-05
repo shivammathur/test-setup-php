@@ -18,4 +18,5 @@ rows = []
 for name, label, image, distro, version, arch in platforms:
     for revision, sha in refs.items():
         rows.append(dict(name=name, label=label, image=image, distro=distro, version=version, arch=arch, revision=revision, sha=sha))
-print(json.dumps({"include": rows}, separators=(",", ":")))
+if __name__ == "__main__":
+    print(json.dumps({"include": rows}, separators=(",", ":")))

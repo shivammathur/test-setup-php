@@ -50,9 +50,7 @@ jobs:
           echo "${{ matrix.sha }}" > results/revision
       - name: Check live signed repositories and downstream packages
         run: |
-          for name in php apache2 blackfire; do bash qa/test-case.sh "$name" bash qa/live-archive.sh "$name"; done
-          if [[ "$ARCH" == amd64 ]]; then bash qa/test-case.sh bazel bash qa/live-archive.sh bazel; fi
-          if [[ "$DISTRO" == ubuntu ]]; then bash qa/test-case.sh kitware bash qa/live-archive.sh kitware; fi
+          for name in php apache2 blackfire bazel kitware; do bash qa/test-case.sh "$name" bash qa/live-archive.sh "$name"; done
       - name: Preserve independent sources during migration
         run: |
           for format in deb deb822; do bash qa/test-case.sh "shared-$format" bash qa/shared-source.sh "$format"; done
@@ -67,6 +65,7 @@ jobs:
           coverage: none
         env:
           runner: ${{ matrix.image && 'self-hosted' || '' }}
+          verbose: 'true'
           fail_fast: 'true'
           update: 'true'
       - name: Verify the runtime and loaded extensions
@@ -88,3 +87,14 @@ jobs:
           if-no-files-found: error
       - name: Check all outcomes
         run: awk -F '\t' '{print} $2 != 0 {failed=1} END {exit failed}' results/checks.tsv
+  compare:
+    name: Compare all results against main
+    needs: validate
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - run: python3 qa/report.py

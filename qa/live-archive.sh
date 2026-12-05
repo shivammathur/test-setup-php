@@ -27,11 +27,13 @@ APT
 sudo() { /usr/bin/sudo env "APT_CONFIG=$APT_CONFIG" "$@"; }
 out="$GITHUB_WORKSPACE/results/$name"
 mkdir -p "$out"
+add_rc=0
 case "$name" in
 php|apache2)
   pkg=apache2
   [[ "$name" != php ]] || pkg=php8.2-cli
-  add_ppa "ondrej/$name" || echo "add_ppa returned $?" > "$out/add-status"
+  add_ppa "ondrej/$name" || add_rc=$?
+  printf '%s\n' "$add_rc" > "$out/add-status"
   ;;
 bazel|kitware|blackfire)
   # Drive the real caller and record the requested install. Download the package from
@@ -41,15 +43,15 @@ bazel|kitware|blackfire)
     bazel)
       . "$GITHUB_WORKSPACE/action/src/scripts/tools/grpc_php_plugin.sh"
       command() { if [[ "$1 $2" == '-v bazel' ]]; then return 1; fi; builtin command "$@"; }
-      add_bazel; pkg=bazel ;;
+      add_bazel || add_rc=$?; pkg=bazel ;;
     kitware)
       . "$GITHUB_WORKSPACE/action/src/scripts/extensions/couchbase.sh"
       runner=self-hosted
-      add_couchbase_cxxlibs; pkg=cmake ;;
+      add_couchbase_cxxlibs || add_rc=$?; pkg=cmake ;;
     blackfire)
       . "$GITHUB_WORKSPACE/action/src/scripts/tools/blackfire.sh"
       sudo mkdir -p /etc/blackfire; sudo touch /etc/blackfire/agent
-      add_blackfire_linux; pkg=blackfire ;;
+      add_blackfire_linux || add_rc=$?; pkg=blackfire ;;
   esac ;;
 esac
 mapfile -t files < <(find "$list_dir" -type f)
@@ -69,6 +71,13 @@ if [[ "$name" == php || "$name" == apache2 ]]; then
   fi
 fi
 apt-get "${opts[@]}" indextargets --format '$(FILENAME)' 'Identifier: Packages' > "$out/indexes"
+if [[ "$name" == bazel && ! -s "$out/indexes" && "$ARCH" == arm64 ]]; then
+  # Check the architecture declaration in the InRelease APT just authenticated.
+  grep -Fx 'Architectures: amd64' "$scratch/index/"*InRelease
+  if apt-get "${opts[@]}" --print-uris download "$pkg"; then exit 1; fi
+  echo 'Verified amd64-only Bazel archive on native arm64'
+  exit "$add_rc"
+fi
 while read -r index; do [[ -s "$index" ]] && break; done < "$out/indexes"
 [[ -n "$index" && -s "$index" ]]
 cd "$scratch/download"
@@ -80,3 +89,4 @@ pkg_arch=$(dpkg-deb -f "${debs[0]}" Architecture)
 [[ "$pkg_arch" == all || "$pkg_arch" == "$(dpkg --print-architecture)" ]]
 dpkg-deb -f "${debs[0]}" Package Version Architecture | tee "$out/package"
 sha256sum "${debs[0]}" > "$out/sha256"
+exit "$add_rc"

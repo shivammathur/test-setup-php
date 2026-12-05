@@ -9,7 +9,9 @@ check() {
 }
 check lookup bash qa/lookup.sh
 check generic bash qa/generic.sh
+check direct-mirror bash qa/direct-mirror.sh
 if [[ "$ID" == debian ]]; then
+  check debian-rotate bash qa/debian-rotate.sh
   check debian-release-debug bash qa/debian.sh
 else
   check launchpad-keys bash qa/ppa-key-policy.sh

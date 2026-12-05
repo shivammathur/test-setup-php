@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # APT supports multiple repositories in one .list or .sources file.
 # A PHP migration must leave the independently administered repository usable.
-set -Eeo pipefail
-trap 'echo "Failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+set -eo pipefail
 . /etc/os-release
 . "$GITHUB_WORKSPACE/action/src/scripts/unix.sh"
 . "$GITHUB_WORKSPACE/action/src/scripts/tools/ppa.sh"
@@ -10,7 +9,10 @@ format=$1
 runner=$RUNNER_MODE debug=release
 work=$(mktemp -d)
 chmod 755 "$work"
-export RUNNER_TEMP="$work"
+export RUNNER_TEMP="$work" APT_CONFIG="$work/apt.conf"
+mkdir "$work/index"
+printf 'Dir::State::lists "%s";\nDir::Cache::pkgcache "";\nDir::Cache::srcpkgcache "";\n' "$work/index" > "$APT_CONFIG"
+sudo() { /usr/bin/sudo env "APT_CONFIG=$APT_CONFIG" "$@"; }
 bash qa/archive.sh
 web="$work/qa-web"
 key="$web/keys/sury/php.gpg"
