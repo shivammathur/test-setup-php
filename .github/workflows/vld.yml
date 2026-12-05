@@ -1,0 +1,39 @@
+name: Verify VLD without the recursive retry
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  vld:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4']
+    steps:
+      - name: Set up PHP
+        uses: shivammathur/setup-php@9d4013f53d8aca30bbe2eacd40695ba0a13cb2e6
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Exercise PECL from a clean extension directory
+        env:
+          PHP: ${{ matrix.php }}
+        run: |
+          printf 'Package: php%s-vld\nPin: version *\nPin-Priority: -1\n' "$PHP" | sudo tee /etc/apt/preferences.d/test-vld
+          module=$(php -r 'echo ini_get("extension_dir"), "/vld.so";')
+          if [[ -f "$module" ]]; then sudo mv "$module" "$RUNNER_TEMP/preinstalled-vld.so"; fi
+          test ! -f "$module"
+          php -r 'exit(extension_loaded("vld") ? 1 : 0);'
+      - name: Install unversioned VLD with the candidate action
+        uses: shivammathur/setup-php@9d4013f53d8aca30bbe2eacd40695ba0a13cb2e6
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: vld
+          tools: none
+      - name: Inspect the installed module
+        run: |
+          php --ri vld
+          php -r 'echo phpversion("vld"), PHP_EOL; exit(extension_loaded("vld") ? 0 : 1);'
