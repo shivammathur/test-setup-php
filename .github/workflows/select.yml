@@ -1,0 +1,92 @@
+name: Verify Composer command selection
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  select:
+    name: ${{ matrix.ref == '0aebf3891da3979ef72ce530169b468fd1ee5107' && 'before' || 'after' }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+        ref: ['0aebf3891da3979ef72ce530169b468fd1ee5107', 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Seed PHPStan PHAR and original PowerShell profile
+        uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Install newer PHPStan with Composer
+        uses: ./
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Inspect the command in a new step
+        shell: python {0}
+        env:
+          CANDIDATE: ${{ matrix.ref == 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864' }}
+        run: |
+          import os, pathlib, shutil, subprocess
+          executable = pathlib.Path(shutil.which('phpstan')).resolve()
+          out = subprocess.check_output('phpstan --version', shell=True, text=True).strip()
+          print('Path lookup returned', executable, out, flush=True)
+          if os.environ['CANDIDATE'] == 'true':
+              assert '1.12.34' in out, out
+              assert '_tools' in executable.parts, executable
+      - name: Inspect the original alias after switching
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CANDIDATE: ${{ matrix.ref == 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864' }}
+        run: |
+          $target = (Get-Alias phpstan).Definition
+          $out = phpstan --version
+          Write-Output "Alias resolved to $target and ran $out"
+          if ($env:CANDIDATE -eq 'true' -and ($target -ne 'phpstan.bat' -or $out -notmatch '1\.12\.34')) { throw 'Stale PowerShell alias' }
+      - name: Switch to a different Composer project
+        if: matrix.ref == 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864'
+        uses: ./
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Check the downgraded command
+        if: matrix.ref == 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864'
+        shell: pwsh
+        run: |
+          if ((phpstan --version) -notmatch '1\.12\.29') { throw 'Downgrade failed' }
+      - name: Return to the previous Composer project
+        if: matrix.ref == 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864'
+        uses: ./
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Check the reselected version and the profile
+        if: matrix.ref == 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864'
+        shell: pwsh
+        run: |
+          if ((phpstan --version) -notmatch '1\.12\.34') { throw 'Cached project did not win' }
+          if ($IsWindows) {
+            $bindings = @(Get-Content "$PSHOME/Profile.ps1" | Where-Object { $_ -ceq 'Set-Alias phpstan phpstan.bat' })
+            if ($bindings.Count -ne 1) { throw "Found $($bindings.Count) path-based bindings" }
+            if ((cmd /c 'phpstan --version') -notmatch '1\.12\.34') { throw 'Stale cmd launcher' }
+          }
+      - name: Return to the PHAR with the previous release
+        if: matrix.ref == 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864'
+        uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Check the PHAR is selected again
+        if: matrix.ref == 'f32d5dc24c17cd0aace5fc3b27123710b2b2a864'
+        shell: pwsh
+        run: |
+          if ((phpstan --version) -notmatch '1\.12\.29') { throw 'Stale Composer launcher' }
