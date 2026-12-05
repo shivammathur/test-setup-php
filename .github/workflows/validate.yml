@@ -1,0 +1,60 @@
+name: Verify the PECL stable resolver
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  resolve:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: decd55d55f5cb0dcdbb06bbb606742c35671f3a9
+          path: candidate
+      - name: Check stability selection and HTTP failures
+        run: python3 check_resolver.py candidate
+  install:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, php: '8.4', extension: vld}
+          - {os: ubuntu-24.04, php: '8.4', extension: vld-stable}
+          - {os: ubuntu-24.04, php: '8.3', extension: vld-stable}
+          - {os: macos-15, php: '8.4', extension: vld-stable}
+    steps:
+      - name: Set up PHP
+        uses: shivammathur/setup-php@decd55d55f5cb0dcdbb06bbb606742c35671f3a9
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Start with no installed VLD module or apt candidate
+        env:
+          PHP: ${{ matrix.php }}
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            printf 'Package: php%s-vld\nPin: version *\nPin-Priority: -1\n' "$PHP" | sudo tee /etc/apt/preferences.d/test-vld
+          fi
+          module=$(php -r 'echo ini_get("extension_dir"), "/vld.so";')
+          if [[ -f "$module" ]]; then sudo mv "$module" "$RUNNER_TEMP/preinstalled-vld.so"; fi
+          php -r 'exit(extension_loaded("vld") ? 1 : 0);'
+      - name: Install VLD from the candidate action
+        uses: shivammathur/setup-php@decd55d55f5cb0dcdbb06bbb606742c35671f3a9
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extension }}
+          tools: none
+      - name: Verify VLD is enabled
+        run: |
+          php --ri vld
+          php -r 'echo phpversion("vld"), PHP_EOL; exit(extension_loaded("vld") ? 0 : 1);'
