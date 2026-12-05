@@ -1,0 +1,98 @@
+name: PPA Linux regression matrix
+on:
+  push:
+    branches: [test/ppa-shared-source-fix-20261205]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      cases: ${{ steps.platforms.outputs.cases }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: platforms
+        run: echo "cases=$(python3 qa/matrix.py)" >> "$GITHUB_OUTPUT"
+  validate:
+    needs: matrix
+    name: ${{ matrix.name }} / ${{ matrix.revision }}
+    runs-on: ${{ matrix.label }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.cases) }}
+    env:
+      DISTRO: ${{ matrix.distro }}
+      DIST_VERSION: ${{ matrix.version }}
+      ARCH: ${{ matrix.arch }}
+      REVISION: ${{ matrix.revision }}
+      RUNNER_MODE: ${{ matrix.image && 'self-hosted' || 'github' }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check platform and install fixture prerequisites
+        run: bash qa/bootstrap.sh
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: ${{ matrix.sha }}
+          path: action
+          persist-credentials: false
+      - name: Record measured revision
+        run: |
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/action" -C action rev-parse HEAD)" = "${{ matrix.sha }}"
+          echo "${{ matrix.sha }}" > results/revision
+      - name: Check live signed repositories and downstream packages
+        run: |
+          for name in php apache2 blackfire bazel kitware; do bash qa/test-case.sh "$name" bash qa/live-archive.sh "$name"; done
+      - name: Preserve independent sources during migration
+        run: |
+          for format in deb deb822; do bash qa/test-case.sh "shared-$format" bash qa/shared-source.sh "$format"; done
+      - name: Exercise setup-php through its public entry point
+        id: php
+        continue-on-error: true
+        uses: ./action
+        with:
+          php-version: '8.2'
+          extensions: sqlite3, redis
+          tools: none
+          coverage: none
+        env:
+          runner: ${{ matrix.image && 'self-hosted' || '' }}
+          verbose: 'true'
+          fail_fast: 'true'
+          update: 'true'
+      - name: Verify the runtime and loaded extensions
+        env:
+          ACTION_OUTCOME: ${{ steps.php.outcome }}
+          PHP_OUTPUT: ${{ steps.php.outputs.php-version }}
+        run: bash qa/test-case.sh runtime bash qa/runtime.sh
+      - name: Check signed fixture archives, failure recovery and cache behavior
+        if: matrix.revision == 'develop'
+        run: bash qa/fixtures.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}--${{ matrix.revision }}
+          path: |
+            results/
+            evidence/
+            generic-evidence/
+          if-no-files-found: error
+  compare:
+    name: Compare all results against main
+    needs: validate
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - run: python3 qa/report.py
