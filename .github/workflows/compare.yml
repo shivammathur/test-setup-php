@@ -1,0 +1,71 @@
+name: Compare PATH helpers with a fixed Composer directory
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+        initial: [fresh, previous-phar]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: cc31ab7be2ec36c28d8ba8581f41616cdf49c3d8
+          path: action
+          persist-credentials: false
+      - name: Restore just the original PATH calls
+        run: python original.py
+      - name: Install a PHAR from 2.40.0
+        if: matrix.initial == 'previous-phar'
+        uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Original PATH calls, first scoped install
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Inspect command lookup
+        shell: pwsh
+        run: |
+          $command = Get-Command phpstan
+          $version = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $version }
+          python observe.py '1.12.34' 'no' "$($command.Definition)" "$version"
+      - name: Original PATH calls, in-place update
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.33
+      - name: Inspect command lookup
+        shell: pwsh
+        run: |
+          $command = Get-Command phpstan
+          $version = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $version }
+          python observe.py '1.12.33' 'no' "$($command.Definition)" "$version"
+      - name: Restore current PATH calls for comparison
+        run: git -C action restore -- src/scripts/tools/add_tools.sh src/scripts/tools/add_tools.ps1
+      - name: Current PATH calls, same scoped install
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.33
+      - name: Inspect command lookup
+        shell: pwsh
+        run: |
+          $command = Get-Command phpstan
+          $version = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $version }
+          python observe.py '1.12.33' 'yes' "$($command.Definition)" "$version"
