@@ -1,0 +1,68 @@
+name: Windows built-in extension pins
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.3', '8.5']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Enable unpinned extensions
+        uses: ./
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: json, mbstring-stable, xdebug
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Read actual versions and seed a stale JSON cache entry
+        id: versions
+        run: |
+          $json = php -n -r 'echo phpversion("json");'
+          $xdebug = php -r 'echo phpversion("xdebug");'
+          if(-not $json -or -not $xdebug) { throw 'Missing expected extension' }
+          "json=$json" >> $env:GITHUB_OUTPUT
+          "xdebug=$xdebug" >> $env:GITHUB_OUTPUT
+          $extDir = php -r 'echo realpath(ini_get("extension_dir"));'
+          Set-Content (Join-Path $extDir 'json-0.0.1') 'stale cache sentinel'
+      - name: Request matching pins
+        uses: ./
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: json-${{ steps.versions.outputs.json }}, xdebug-${{ steps.versions.outputs.xdebug }}
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Warn for an unsatisfied pin
+        uses: ./
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: json-0.0.1, xdebug-${{ steps.versions.outputs.xdebug }}
+          tools: none
+        env:
+          fail-fast: 'false'
+      - name: Reject the same unsatisfied pin in fail-fast mode
+        id: strict
+        continue-on-error: true
+        uses: ./
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: json-0.0.1
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Check step result, loaded versions and cache
+        run: |
+          if('${{ steps.strict.outcome }}' -ne 'failure') { throw 'Expected fail-fast error' }
+          if((php -r 'echo phpversion("json");') -ne '${{ steps.versions.outputs.json }}') { throw 'JSON version changed' }
+          if((php -r 'echo phpversion("xdebug");') -ne '${{ steps.versions.outputs.xdebug }}') { throw 'Xdebug version changed' }
+          $extDir = php -r 'echo realpath(ini_get("extension_dir"));'
+          if(Test-Path (Join-Path $extDir 'php_json.dll')) { throw 'Unexpected JSON DLL' }
+          if((Get-Content (Join-Path $extDir 'json-0.0.1')) -ne 'stale cache sentinel') { throw 'JSON cache entry changed' }
