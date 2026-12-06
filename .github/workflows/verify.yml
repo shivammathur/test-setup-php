@@ -1,0 +1,130 @@
+name: Verify scoped tools with one setup-php revision
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: c9ccca6af5ae0f03d909d6b6c8e4d653d529956e
+          path: action
+          persist-credentials: false
+      - name: Install pinned version
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 1
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 0 "$out"
+      - name: Repeat the exact pin
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 2
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 0 "$out"
+      - name: Upgrade in place
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Verify launcher, version and Composer runs after step 3
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.34' 1 "$out"
+      - name: Downgrade in place
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 4
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 2 "$out"
+      - name: Resolve floating version
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.*
+      - name: Verify launcher, version and Composer runs after step 5
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.*' 3 "$out"
+      - name: Resolve the same floating request again
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.*
+      - name: Verify launcher, version and Composer runs after step 6
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.*' 4 "$out"
+
+  fallback:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Use built-in fallback with an empty and offline Composer cache
+        uses: shivammathur/setup-php@c9ccca6af5ae0f03d909d6b6c8e4d653d529956e
+        env:
+          COMPOSER_CACHE_DIR: ${{ runner.temp }}/offline-composer
+          COMPOSER_DISABLE_NETWORK: '1'
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify the fallback launcher
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch '1\.12\.29$') { throw "Unexpected fallback version $out" }
+          $launcher = (Get-Command phpstan -CommandType Application | Select-Object -First 1).Source
+          if ($launcher -match '_tools') { throw "Expected a PHAR, got $launcher" }
+          Write-Host "Fallback ran $out from $launcher"
+      - name: Request another version after restoring Composer network access
+        uses: shivammathur/setup-php@c9ccca6af5ae0f03d909d6b6c8e4d653d529956e
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Inspect the next step after fallback
+        shell: pwsh
+        run: |
+          $dir = if ($IsWindows) { "$env:APPDATA/Composer" } else { "$env:HOME/.composer" }
+          $name = if ($IsWindows) { 'phpstan.bat' } else { 'phpstan' }
+          $scoped = & "$dir/vendor/bin/_tools/phpstan/vendor/bin/$name" --version
+          if ($LASTEXITCODE -ne 0 -or $scoped -notmatch '1\.12\.34$') { throw "Unexpected Composer version $scoped" }
+          $selected = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $selected }
+          Write-Host "After fallback, scoped launcher ran $scoped and default launcher ran $selected"
