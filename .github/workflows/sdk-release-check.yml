@@ -1,0 +1,58 @@
+name: Windows SDK and PECL artifact validation
+on:
+  push:
+    branches: [test/winlibs-liblzma-5.8.5-20261207]
+    paths: [native-plan.json]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: plan
+        run: echo "matrix=$(jq -c '[.[] | {key,php,vs,arch,runner,sdk,msvc_arch,phase}]' native-plan.json)" >> "$GITHUB_OUTPUT"
+  exercise:
+    needs: plan
+    name: ${{ matrix.key }} ${{ matrix.vs }} ${{ matrix.arch }} ${{ matrix.phase }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Select exact packages
+        shell: pwsh
+        run: |
+          $row = @(Get-Content native-plan.json -Raw | ConvertFrom-Json | Where-Object { $_.key -eq '${{ matrix.key }}' -and $_.arch -eq '${{ matrix.arch }}' })
+          if ($row.Count -ne 1) { throw 'Ambiguous SDK plan' }
+          "NATIVE_ROW=$($row[0] | ConvertTo-Json -Depth 6 -Compress)" >> $env:GITHUB_ENV
+          "BUILDER_SHA=$($row[0].builder)" >> $env:GITHUB_ENV
+      - uses: actions/checkout@v6
+        with:
+          repository: winlibs/winlib-builder
+          ref: ${{ env.BUILDER_SHA }}
+          path: builder
+      - id: virtuals
+        shell: powershell
+        run: ./builder/scripts/compute-virtuals.ps1 -version '${{ matrix.php }}' -arch '${{ matrix.arch }}' -sdk '${{ matrix.sdk }}'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+          toolset: ${{ steps.virtuals.outputs.toolset }}
+          sdk: ${{ matrix.sdk }}
+      - name: Exercise accepted Windows packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.PHP_WINDOWS_BUILDER_TOKEN || secrets.GH_TOKEN || github.token }}
+        run: ./scripts/test-windows-sdk.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-${{ matrix.key }}-${{ matrix.arch }}-${{ matrix.phase }}
+          path: reports
+          if-no-files-found: warn
