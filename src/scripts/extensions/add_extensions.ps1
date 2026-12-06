@@ -109,13 +109,24 @@ Function Add-Extension {
   $restore_startup_errors = $false
   $failure_message = "Could not install $extension on PHP $( $installed.FullVersion )"
   try {
+    $deps_dir = "$ext_dir\$extension-vc$($installed.VCVersion)-$arch"
+    New-Item $deps_dir -Type Directory -Force > $null 2>&1
+    $cached = $extension_version -ne '' -and (Test-Path "$ext_dir\$extension-$extension_version")
+    # Suppress startup errors while checking a cached or installed DLL for a version or stability request.
+    if($cached -or (($minimum_stability_requested -or $extension_version -ne '') -and (Test-Path "$ext_dir\php_$extension.dll"))) {
+      $startup_errors = Get-PhpIniKey -Key display_startup_errors -Path "$php_dir\php.ini"
+      if($startup_errors -notmatch '^(0|off|false|no)$') {
+        $restore_startup_errors = $true
+        Set-PhpIniKey -Key display_startup_errors -Value Off -Path "$php_dir\php.ini"
+      }
+    }
     $extension_info = Get-PhpExtension -Path $php_dir | Where-Object { $_.Name -eq $extension -or $_.Handle -eq $extension }
     if ($extension_info.State -eq 'Builtin') {
       if ($extension_version -ne '') {
         $builtin_version = & "$php_dir\php.exe" -n -r 'echo phpversion($argv[1]);' -- $extension_info.Name
         if ($builtin_version -ne $extension_version) {
           $found = if ($builtin_version) { "$extension-$builtin_version" } else { "$extension (version unknown)" }
-          $failure_message = "Could not set up $extension-$extension_version. Built-in extension $found was found."
+          $failure_message = "Could not set up $extension-$extension_version. Found built-in extension $found."
           if ($env:fail_fast -eq 'true') { throw $failure_message }
           Add-Log '!' $extension $failure_message
           return
@@ -123,17 +134,6 @@ Function Add-Extension {
       }
       Add-Log $tick $extension "Enabled"
       return
-    }
-    $deps_dir = "$ext_dir\$extension-vc$($installed.VCVersion)-$arch"
-    New-Item $deps_dir -Type Directory -Force > $null 2>&1
-    $cached = $extension_version -ne '' -and (Test-Path "$ext_dir\$extension-$extension_version")
-    # Only suppress startup errors while probing a cached DLL or replacing an installed DLL.
-    if($cached -or (($minimum_stability_requested -or ($extension_version -ne '' -and $extension_info.Version -ne $extension_version)) -and (Test-Path "$ext_dir\php_$extension.dll"))) {
-      $startup_errors = Get-PhpIniKey -Key display_startup_errors -Path "$php_dir\php.ini"
-      if($startup_errors -notmatch '^(0|off|false|no)$') {
-        $restore_startup_errors = $true
-        Set-PhpIniKey -Key display_startup_errors -Value Off -Path "$php_dir\php.ini"
-      }
     }
     if($cached) {
       # Preserve the active DLL before probing a cache entry for another PHP build.
