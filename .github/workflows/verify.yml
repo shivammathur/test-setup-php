@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: shivammathur/setup-php
-          ref: 628096fe9fc23c4e829d3a29fa5714753a370935
+          ref: 8ca1ee6aee3f38f654530139476d59f1ba1c9605
           path: action
           persist-credentials: false
       - name: Install pinned version
@@ -101,7 +101,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install offline through the built-in fallback
-        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        uses: shivammathur/setup-php@8ca1ee6aee3f38f654530139476d59f1ba1c9605
         env:
           COMPOSER_CACHE_DIR: ${{ runner.temp }}/empty-0
           COMPOSER_DISABLE_NETWORK: '1'
@@ -115,7 +115,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw $out }
           python observe.py '1.12.29' 'phar' "$out"
       - name: Recover with Composer online
-        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        uses: shivammathur/setup-php@8ca1ee6aee3f38f654530139476d59f1ba1c9605
         with:
           php-version: '8.4'
           tools: phpstan:1.12.34
@@ -126,7 +126,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw $out }
           python observe.py '1.12.34' 'composer' "$out"
       - name: Change a different tool after recovery
-        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        uses: shivammathur/setup-php@8ca1ee6aee3f38f654530139476d59f1ba1c9605
         with:
           php-version: '8.4'
           tools: composer
@@ -137,7 +137,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw $out }
           python observe.py '1.12.34' 'composer' "$out"
       - name: Reuse the recovered Composer pin
-        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        uses: shivammathur/setup-php@8ca1ee6aee3f38f654530139476d59f1ba1c9605
         with:
           php-version: '8.4'
           tools: phpstan:1.12.34
@@ -148,7 +148,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw $out }
           python observe.py '1.12.34' 'composer' "$out"
       - name: Fall back again for another pin
-        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        uses: shivammathur/setup-php@8ca1ee6aee3f38f654530139476d59f1ba1c9605
         env:
           COMPOSER_CACHE_DIR: ${{ runner.temp }}/empty-4
           COMPOSER_DISABLE_NETWORK: '1'
@@ -162,7 +162,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw $out }
           python observe.py '1.12.33' 'phar' "$out"
       - name: Recover to the installed pin with an empty offline cache
-        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        uses: shivammathur/setup-php@8ca1ee6aee3f38f654530139476d59f1ba1c9605
         env:
           COMPOSER_CACHE_DIR: ${{ runner.temp }}/empty-5
           COMPOSER_DISABLE_NETWORK: '1'
