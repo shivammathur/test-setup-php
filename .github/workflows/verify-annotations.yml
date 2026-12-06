@@ -1,0 +1,96 @@
+name: Verify PHP source test annotations
+on:
+  push:
+    branches: [test/php-source-failure-annotations-20261207]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    name: PHP source test annotations (${{ matrix.ts }})
+    runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        ts: [nts, ts]
+        arch: [x64]
+        opcache: [nocache]
+        test-type: [php]
+    steps:
+      - name: Checkout the patched builder
+        uses: actions/checkout@v6
+        with:
+          repository: shivammathur/php-windows-builder
+          ref: aea765531791fc5043ce276c7f7fd8e5e0e5e18e
+      - name: Download the PHP 8.6 Windows runtimes and test pack
+        uses: actions/download-artifact@v4
+        with:
+          repository: shivammathur/php-windows-builder
+          run-id: 47704910398
+          name: artifacts
+          github-token: ${{ secrets.PHP_WINDOWS_BUILDER_TOKEN || secrets.GH_TOKEN || github.token }}
+      - name: Select two deterministic PHPT fixtures
+        shell: python
+        env:
+          THREAD_SAFETY: ${{ matrix.ts }}
+        run: |
+          import os
+          import zipfile
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "annotation-deps" / "bin"
+          root.mkdir(parents=True, exist_ok=True)
+          Path("php/BuildPhp/config/php_test_directories").write_text("annotation" + chr(10))
+          with zipfile.ZipFile("php-test-pack-8.6.2-dev.zip", "a") as archive:
+              for name in ("control", "annotation"):
+                  expected = "different" if name == "annotation" and os.environ["THREAD_SAFETY"] == "nts" else "ok"
+                  case = ["--TEST--", name, "--FILE--", '<?php echo "ok"; ?>', "--EXPECT--", expected, ""]
+                  archive.writestr("annotation/" + name + ".phpt", chr(10).join(case))
+
+      - name: Test PHP
+        id: phpt
+        shell: pwsh
+        continue-on-error: true
+        env:
+          DEPS_DIR: ${{ runner.temp }}/annotation-deps
+          DEPS_CACHE_HIT: 'true'
+          LIBS_BUILD_RUNS: ''
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          Import-Module (Join-Path $(pwd).Path '\php\BuildPhp') -Force
+          Invoke-PhpTests -PhpVersion 8.6.2-dev `
+                          -Arch ${{matrix.arch}} `
+                          -Ts ${{matrix.ts}} `
+                          -Opcache ${{matrix.opcache}} `
+                          -TestType ${{matrix.test-type}} `
+                          -FailOnError `
+                          -SourceRepository 'php/php-src' `
+                          -SourceRef ''
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results-${{matrix.arch}}-${{matrix.ts}}-${{matrix.opcache}}-${{matrix.test-type}}
+          path: test-${{matrix.arch}}-${{matrix.ts}}-${{matrix.opcache}}-${{matrix.test-type}}.xml
+          if-no-files-found: error
+
+      - name: Verify step outcome and JUnit
+        if: always()
+        shell: python
+        env:
+          OUTCOME: ${{ steps.phpt.outcome }}
+          THREAD_SAFETY: ${{ matrix.ts }}
+        run: |
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          ts = os.environ["THREAD_SAFETY"]
+          failed = ts == "nts"
+          assert os.environ["OUTCOME"] == ("failure" if failed else "success")
+          report = Path(f"test-x64-{ts}-nocache-php.xml")
+          cases = ElementTree.parse(report).findall(".//testcase")
+          assert len(cases) == 2 and all(c.find("skipped") is None and c.find("error") is None for c in cases)
+          failures = [c.get("name") for c in cases if c.find("failure") is not None]
+          assert len(failures) == int(failed) and all("annotation.phpt" in name for name in failures)
