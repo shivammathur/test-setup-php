@@ -31,7 +31,7 @@ jobs:
         continue-on-error: true
         with:
           php-version: '8.3'
-          extensions: ${{ matrix.case == 'pin' && 'json-0.0.1' || 'none' }}
+          extensions: ${{ matrix.case == 'pin' && 'json-0.0.1' || 'ctype, tokenizer' }}
           tools: ${{ matrix.case == 'matcher' && 'phpunit:11.5.46' || 'none' }}
           coverage: none
         env:
@@ -40,6 +40,10 @@ jobs:
         run: |
           Write-Output "setup outcome = ${{ steps.setup.outcome }}"
           php -r "echo 'json version = ', phpversion('json'), PHP_EOL;"
+      - name: Check independent repository in a shared deb822 stanza
+        if: matrix.case == 'matcher'
+        shell: bash
+        run: bash compare-sources.sh
       - if: matrix.case == 'matcher'
         shell: bash
         run: |
