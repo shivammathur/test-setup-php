@@ -1,0 +1,100 @@
+name: Verify scoped Composer installs in place
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: 18344480298ce936cda30634cf1ee5ac63928f0f
+          path: action
+          persist-credentials: false
+      - name: Seed the legacy PHAR
+        uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Seed the earlier release-specific Composer directory
+        uses: shivammathur/setup-php@f32d5dc24c17cd0aace5fc3b27123710b2b2a864
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Install pinned version
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 1
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 0 "$out"
+      - name: Repeat the exact pin
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 2
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 0 "$out"
+      - name: Upgrade in place
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Verify launcher, version and Composer runs after step 3
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.34' 1 "$out"
+      - name: Downgrade in place
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 4
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 2 "$out"
+      - name: Resolve floating version
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.*
+      - name: Verify launcher, version and Composer runs after step 5
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.*' 3 "$out"
+      - name: Resolve the same floating request again
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.*
+      - name: Verify launcher, version and Composer runs after step 6
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.*' 4 "$out"
