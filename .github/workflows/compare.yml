@@ -1,0 +1,50 @@
+name: Compare develop with 2.40.0
+on: push
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: ${{ matrix.case }} / ${{ matrix.ref }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ['2.40.0', '8ca1ee6aee3f38f654530139476d59f1ba1c9605']
+        case: [pin, matcher]
+        include:
+          - case: pin
+            os: windows-2022
+          - case: matcher
+            os: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: ${{ matrix.ref }}
+          path: action
+          persist-credentials: false
+      - uses: ./action
+        id: setup
+        continue-on-error: true
+        with:
+          php-version: '8.3'
+          extensions: ${{ matrix.case == 'pin' && 'json-0.0.1' || 'none' }}
+          tools: ${{ matrix.case == 'matcher' && 'phpunit:11.5.46' || 'none' }}
+          coverage: none
+        env:
+          fail-fast: true
+      - if: matrix.case == 'pin'
+        run: |
+          Write-Output "setup outcome = ${{ steps.setup.outcome }}"
+          php -r "echo 'json version = ', phpversion('json'), PHP_EOL;"
+      - if: matrix.case == 'matcher'
+        shell: bash
+        run: |
+          test '${{ steps.setup.outcome }}' = success
+          echo "::add-matcher::$RUNNER_TOOL_CACHE/phpunit.json"
+          phpunit --display-warnings AnnotationTest.php
+          echo "::remove-matcher owner=phpunit::"
+          printf '%s\n' '1) ExampleTest::testAfterRemoval' 'Failed asserting that the removed matcher stays silent.' "$PWD/AnnotationTest.php:10"
