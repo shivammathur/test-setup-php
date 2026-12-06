@@ -1114,6 +1114,7 @@ function assert_intl_userland_manifest(): void
         'grapheme_strstr',
         'grapheme_substr',
         ...(PHP_VERSION_ID >= 80600 ? ['grapheme_strrev'] : []),
+        ...(PHP_VERSION_ID >= 80700 ? ['grapheme_str_pad'] : []),
     ], [
         'grapheme_levenshtein',
         'grapheme_str_split',
@@ -1243,6 +1244,9 @@ function assert_intl_userland_manifest(): void
     assert_class_method_manifest(ResourceBundle::class, ['__construct', 'count', 'create', 'get', 'getErrorCode', 'getErrorMessage', 'getIterator', 'getLocales']);
     assert_class_method_manifest(Transliterator::class, ['__construct', 'create', 'createFromRules', 'createInverse', 'getErrorCode', 'getErrorMessage', 'listIDs', 'transliterate', ...(PHP_VERSION_ID >= 80700 ? ['toRules'] : [])]);
     $spoofcheckerMethods = ['__construct', 'areConfusable', 'isSuspicious', 'setAllowedLocales', 'setChecks', 'setRestrictionLevel'];
+    if (PHP_VERSION_ID >= 80700) {
+        array_push($spoofcheckerMethods, 'getAllowedLocales', 'getAllowedChars', 'getChecks');
+    }
     if (PHP_VERSION_ID >= 80600) {
         $spoofcheckerMethods[] = 'getSkeleton';
         if (version_compare(INTL_ICU_VERSION, '74.0', '>=')) {
@@ -1981,6 +1985,12 @@ function test_intl_locale_grapheme_normalizer_char_idn(): void
             Locale::REGION_TAG => 'TW',
         ]);
         assert_same('zh_Hant_TW', $composed, 'Locale::composeLocale should compose language/script/region');
+        if (PHP_VERSION_ID >= 80700) {
+            $withKeyword = ['language' => 'en', 'calendar' => 'Buddhist'];
+            assert_same('en', locale_compose($withKeyword), 'The default flags should omit keywords');
+            assert_same('en@calendar=Buddhist', Locale::composeLocale($withKeyword, Locale::COMPOSE_ADD_KEYWORDS), 'The locale flag should preserve the calendar keyword');
+            assert_same('en@calendar=Buddhist', locale_compose($withKeyword, Locale::COMPOSE_ADD_KEYWORDS), 'Procedural composition should honor the same flag');
+        }
         $parsed = Locale::parseLocale('sl-Latn-IT-nedis');
         assert_same('sl', $parsed['language'] ?? null, 'Locale::parseLocale should parse language');
         assert_same('Latn', $parsed['script'] ?? null, 'Locale::parseLocale should parse script');
@@ -2055,6 +2065,9 @@ function test_intl_locale_grapheme_normalizer_char_idn(): void
         assert_same(3, $next, 'grapheme_extract should update next offset');
         if (function_exists('grapheme_levenshtein')) {
             assert_same(0, grapheme_levenshtein("e\u{0301}", "\u{00E9}"), 'grapheme_levenshtein should compare canonically equivalent text');
+        }
+        if (PHP_VERSION_ID >= 80700) {
+            assert_same($combining . '..', grapheme_str_pad($combining, 6, '.'), 'Padding should count the combining sequence as one grapheme');
         }
         if (PHP_VERSION_ID >= 80600) {
             assert_same("e\u{0301}faC", grapheme_strrev($combining), 'grapheme_strrev should reverse grapheme clusters');
@@ -2543,9 +2556,16 @@ function test_intl_iterators_transliterator_spoof_resource_converter(): void
     }
     $spoof->setAllowedLocales('en');
     $spoof->setChecks(Spoofchecker::SINGLE_SCRIPT_CONFUSABLE | Spoofchecker::MIXED_SCRIPT_CONFUSABLE);
+    if (PHP_VERSION_ID >= 80700) {
+        assert_same('en', $spoof->getAllowedLocales(), 'The checker should retain its locale');
+        assert_same(Spoofchecker::SINGLE_SCRIPT_CONFUSABLE | Spoofchecker::MIXED_SCRIPT_CONFUSABLE, $spoof->getChecks(), 'The checker should retain the selected checks');
+    }
     $spoof->setRestrictionLevel(Spoofchecker::HIGHLY_RESTRICTIVE);
     if (method_exists($spoof, 'setAllowedChars')) {
         $spoof->setAllowedChars('[a-z]');
+        if (PHP_VERSION_ID >= 80700) {
+            assert_same('[a-z]', $spoof->getAllowedChars(), 'The checker should export its character set');
+        }
     }
     assert_false($spoof->isSuspicious('paypal'), 'Spoofchecker should allow plain ASCII after allowed chars setup');
 
