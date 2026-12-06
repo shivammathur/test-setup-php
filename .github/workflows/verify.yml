@@ -1,0 +1,177 @@
+name: Verify scoped tools with one setup-php revision
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: 628096fe9fc23c4e829d3a29fa5714753a370935
+          path: action
+          persist-credentials: false
+      - name: Install pinned version
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 1
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 0 "$out"
+      - name: Repeat the exact pin
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 2
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 0 "$out"
+      - name: Upgrade in place
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Verify launcher, version and Composer runs after step 3
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.34' 1 "$out"
+      - name: Downgrade in place
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify launcher, version and Composer runs after step 4
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.29' 2 "$out"
+      - name: Resolve floating version
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.*
+      - name: Verify launcher, version and Composer runs after step 5
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.*' 3 "$out"
+      - name: Resolve the same floating request again
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.*
+      - name: Verify launcher, version and Composer runs after step 6
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python verify.py '1.12.*' 4 "$out"
+
+  fallback:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install offline through the built-in fallback
+        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        env:
+          COMPOSER_CACHE_DIR: ${{ runner.temp }}/empty-0
+          COMPOSER_DISABLE_NETWORK: '1'
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.29
+      - name: Verify the published phar launcher
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python observe.py '1.12.29' 'phar' "$out"
+      - name: Recover with Composer online
+        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Verify the published composer launcher
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python observe.py '1.12.34' 'composer' "$out"
+      - name: Change a different tool after recovery
+        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        with:
+          php-version: '8.4'
+          tools: composer
+      - name: Verify the published composer launcher
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python observe.py '1.12.34' 'composer' "$out"
+      - name: Reuse the recovered Composer pin
+        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Verify the published composer launcher
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python observe.py '1.12.34' 'composer' "$out"
+      - name: Fall back again for another pin
+        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        env:
+          COMPOSER_CACHE_DIR: ${{ runner.temp }}/empty-4
+          COMPOSER_DISABLE_NETWORK: '1'
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.33
+      - name: Verify the published phar launcher
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python observe.py '1.12.33' 'phar' "$out"
+      - name: Recover to the installed pin with an empty offline cache
+        uses: shivammathur/setup-php@628096fe9fc23c4e829d3a29fa5714753a370935
+        env:
+          COMPOSER_CACHE_DIR: ${{ runner.temp }}/empty-5
+          COMPOSER_DISABLE_NETWORK: '1'
+        with:
+          php-version: '8.4'
+          tools: phpstan:1.12.34
+      - name: Verify the published composer launcher
+        shell: pwsh
+        run: |
+          $out = phpstan --version
+          if ($LASTEXITCODE -ne 0) { throw $out }
+          python observe.py '1.12.34' 'composer' "$out"
