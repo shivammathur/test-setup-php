@@ -1,0 +1,79 @@
+name: Verify refreshed Launchpad artifacts with setup-php develop
+on:
+  push:
+    branches: [test/refreshed-launchpad-cache-20261207]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            php: '8.1'
+          - os: ubuntu-22.04-arm
+            php: '7.4'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      SERIES: ${{ matrix.php }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 5ce7e2e576dd15b63ab967b972e95cf477a3a6a0
+          persist-credentials: false
+          path: action
+      - uses: actions/download-artifact@v4
+        with:
+          repository: shivammathur/php-ubuntu
+          run-id: 47823824375
+          github-token: ${{ github.token }}
+          name: ${{ matrix.os }}-${{ matrix.php }}-release-nts
+          path: staged
+      - name: Start without a PHP package source and serve the new archive
+        shell: bash
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/{ondrej-ubuntu-php-jammy,ondrej-php,sp-php,php}.{list,sources}
+          if grep -Eh '^[^#].*(ondrej/php|packages\.sury\.org/php|ppa\.setup-php\.com/sury)' /etc/apt/sources.list.d/*; then exit 1; fi
+          mkdir -p staged/php-ubuntu/releases/latest/download
+          curl -fsSL https://raw.githubusercontent.com/shivammathur/php-ubuntu/371dafa6d4dcc56cceeb7471a91e1f92e4da5ff1/scripts/install.sh |
+            sed 's|https://github.com/shivammathur/php-ubuntu/releases/download/builds/|http://127.0.0.1:8765/|' > staged/php-ubuntu/releases/latest/download/install.sh
+          sed -i '/^run_script() {/a\  if [[ "$1" = php-ubuntu ]]; then local github=http://127.0.0.1:8765; fi' action/src/scripts/unix.sh
+          python3 -m http.server --bind 127.0.0.1 --directory staged 8765 > "$RUNNER_TEMP/http.log" 2>&1 &
+          for i in {1..15}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && exit 0; sleep 1; done
+          exit 1
+      - name: Restore the new cache through setup-php
+        uses: ./action
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Verify cache-only restore, explicit migration and the PHP package
+        shell: bash
+        run: |
+          set -eo pipefail
+          grep -E 'GET /php_.*\.tar\.zst HTTP/1.1" 200' "$RUNNER_TEMP/http.log"
+          echo "Installed from cache"
+          php -v
+          php -r 'if ((int)(new PDO("sqlite::memory:"))->query("select 42")->fetchColumn() !== 42) exit(1);'
+          before=$(dpkg-query -W -f='${Version}' "php$SERIES-cli")
+          printf '%s\n' "$before"
+          . /etc/os-release
+          . action/src/scripts/unix.sh
+          . action/src/scripts/tools/ppa.sh
+          if check_ppa ondrej/php; then exit 1; fi
+          legacy=/etc/apt/sources.list.d/ondrej-ubuntu-php-jammy.list
+          grep -F 'ppa.launchpadcontent.net/ondrej/php/ubuntu' "$legacy"
+          runner=github debug=release add_ppa ondrej/php
+          check_ppa ondrej/php
+          test "$check_lists_file" = /etc/apt/sources.list.d/php.list
+          test ! -e "$legacy"
+          grep -F 'signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg' "$check_lists_file"
+          sudo apt-get -y -o Dpkg::Options::=--force-confold install "php$SERIES-sqlite3"
+          after=$(dpkg-query -W -f='${Version}' "php$SERIES-cli")
+          [[ $after = *+debsuryorg* ]]
+          dpkg --compare-versions "$after" gt "$before"
+          php -r 'if ((int)(new PDO("sqlite::memory:"))->query("select 42")->fetchColumn() !== 42) exit(1);'
+          echo "$before → $after; PDO SQLite returned 42" >> "$GITHUB_STEP_SUMMARY"
