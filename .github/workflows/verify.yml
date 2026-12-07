@@ -31,13 +31,6 @@ jobs:
           ref: ${{ matrix.action == '2.40.0' && 'eb7c497e18156a6bbabfef1d3a82760b9eda3962' || '5ce7e2e576dd15b63ab967b972e95cf477a3a6a0' }}
           path: action
           persist-credentials: false
-      - if: matrix.start == 'launchpad'
-        uses: actions/checkout@v4
-        with:
-          repository: shivammathur/setup-php
-          ref: eb7c497e18156a6bbabfef1d3a82760b9eda3962
-          path: stable
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           repository: shivammathur/php-ubuntu
@@ -79,24 +72,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - if: matrix.origin == 'sury'
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           repository: shivammathur/php-ubuntu
           run-id: ${{ env.CACHE_RUN }}
           github-token: ${{ github.token }}
           name: ${{ matrix.os }}-${{ matrix.php }}-release-nts
-          path: staged
+          path: samples/sury
       - name: Stage the archive on the same local transport
         run: |
-          mkdir -p staged
+          mkdir -p staged samples/production
           arch=$(dpkg --print-architecture)
           suffix=
           [[ $arch != arm64 ]] || suffix=_arm64
           file=php_$SERIES-nts+ubuntu22.04$suffix.tar.zst
-          if [[ $ORIGIN = production ]]; then
-            curl -fsSL --retry 2 "https://github.com/shivammathur/php-ubuntu/releases/download/builds/$file" -o "staged/$file"
-          fi
+          curl -fsSL --retry 2 "https://github.com/shivammathur/php-ubuntu/releases/download/builds/$file" -o "samples/production/$file"
+          ln -s "../samples/$ORIGIN/$file" "staged/$file"
+          cat "samples/sury/$file" "samples/production/$file" >/dev/null
           bash route-cache.sh "$file"
-      - name: Time the complete production install.sh on a fresh runner
+      - name: Time both archives on the same runner in balanced order
         run: python3 measure.py

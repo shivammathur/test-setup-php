@@ -1,26 +1,45 @@
-import json, os, pathlib, platform, re, subprocess, sys, time
+import json
+import os
+import pathlib
+import platform
+import re
+import subprocess
+import time
+
 from pathlib import Path
-series=os.environ['SERIES']
-arch=platform.machine()
-archive=next(Path('staged').glob(f'php_{series}-nts+*.tar.zst'))
-with open(os.environ['RUNNER_TEMP']+'/install-trace','w+') as log:
-    start=time.monotonic()
-    p=subprocess.run(['bash','-x','staged/install.sh',series,'release','nts'],stdout=log,stderr=subprocess.STDOUT)
-    elapsed=time.monotonic()-start
-    log.seek(0)
-    trace=log.read()
-if p.returncode: print(trace[-4000:]); sys.exit(p.returncode)
-http=Path(os.environ['RUNNER_TEMP']+'/cache-http.log').read_text()
-assert 'GET /'+archive.name+' HTTP/1.1" 200' in http
-semver=subprocess.check_output(['/usr/bin/php'+series,'-n','-r','echo PHP_VERSION;'],text=True)
-assert semver.startswith(series+'.')
-check=lambda pattern:bool(re.search(pattern,trace,re.M))
-data=dict(php=series,arch=arch,source=os.environ['ORIGIN'],trial=os.environ['TRIAL'],seconds=round(elapsed,3),bytes=archive.stat().st_size,apt_update=check(r'^\+ sudo apt-get update'),apt_repair=check(r'^\+ sudo apt --fix-broken'),apt_check=check(r'^\+ sudo apt-get check'),semver=semver)
-print('PERF '+json.dumps(data,sort_keys=True))
-with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: print(json.dumps(data),file=f)
-if data['trial']=='1':
-    module_text=subprocess.check_output(['/usr/bin/php'+series,'-n','-m'],text=True)
-    static={x.lower().strip() for x in module_text.splitlines() if x and not x.startswith('[')}
-    archive_list=subprocess.check_output(['tar','-I','zstd','-tf',str(archive)],text=True)
-    shared={m.group(1) for path in archive_list.splitlines() if (m:=re.fullmatch(r'(?:\./)?usr/lib/php/[0-9]+/([^/]+)\.so',path))}
-    print('MODULES '+json.dumps(dict(php=series,arch=arch,source=data['source'],static=sorted(static),shared=sorted(shared))))
+
+series = os.environ['SERIES']
+first = os.environ['ORIGIN']
+other = 'sury' if first == 'production' else 'production'
+arch = platform.machine()
+archive = next(Path('staged').glob(f'php_{series}-nts+*.tar.zst'))
+tmp = Path(os.environ['RUNNER_TEMP'])
+trace_env = tmp / 'bash-trace-prefix'
+trace_env.write_text("PS4='+${EPOCHREALTIME} '\n")
+env = {**os.environ, 'BASH_ENV': str(trace_env)}
+for position, origin in enumerate([first, other, other, first, first, other]):
+    archive.unlink()
+    archive.symlink_to(Path('..', 'samples', origin, archive.name))
+    with (tmp/'install-trace').open('w+') as log:
+        start = time.monotonic()
+        p = subprocess.run(['bash','-x','staged/install.sh',series,'release','nts'], env=env, stdout=log, stderr=subprocess.STDOUT)
+        elapsed = time.monotonic()-start
+        log.seek(0)
+        trace = log.read()
+    if p.returncode:
+        raise RuntimeError(trace[-4000:])
+    assert 'GET /'+archive.name+' HTTP/1.1" 200' in (tmp/'cache-http.log').read_text()
+    version = subprocess.check_output(['/usr/bin/php'+series,'-n','-r','echo PHP_VERSION;'],text=True)
+    assert version.startswith(series+'.')
+    commands = [(float(t),c) for t,c in re.findall(r'^\++([0-9]+\.[0-9]+) (.+)$',trace,re.M)]
+    stages = {}
+    for (start,cmd),(end,_) in zip(commands,commands[1:]):
+        for label,prefix in [('tar','sudo tar -I'),('merge','sudo LC_ALL=C.UTF-8 python3'),('reload','sudo systemctl daemon-reload'),('fpm','sudo systemctl start'),('apt','sudo apt-get check')]:
+            if cmd.startswith(prefix): stages[label] = round(end-start,3)
+    check = lambda cmd: any(c.startswith(cmd) for _,c in commands)
+    data=dict(php=series,arch=arch,source=origin,first=first,position=position,trial=os.environ['TRIAL'],
+              seconds=round(elapsed,3),bytes=archive.stat().st_size,apt_update=check('sudo apt-get update'),
+              apt_repair=check('sudo apt --fix-broken'),apt_check=check('sudo apt-get check'),stages=stages)
+    assert data['apt_check']
+    print('PERF '+json.dumps(data),flush=True)
+    with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: print(json.dumps(data),file=f)
