@@ -1,0 +1,63 @@
+name: Verify setup-php with Launchpad and Sury caches
+on:
+  push:
+    branches: [test/php-ubuntu-cache-origins-20261207]
+permissions:
+  contents: read
+jobs:
+  sury:
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    timeout-minutes: 60
+    env:
+      PHP_VERSION: '8.1'
+      BUILDS: release
+      TS: nts
+      NIGHTLY: 'false'
+      CONTAINER: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/php-ubuntu
+          ref: 0171abdcc87ed650bf7287d72f6293739594bf6e
+          persist-credentials: false
+      - run: bash scripts/install-requirements.sh
+      - run: bash scripts/install-zstd.sh
+        env:
+          TOKEN: ${{ github.token }}
+      - run: bash scripts/configure-filesystem-snapshot.sh
+      - run: bash scripts/install-php.sh
+      - run: bash scripts/package-php.sh
+      - name: Verify the Sury package revision inside the archive
+        shell: bash
+        run: |
+          set -eo pipefail
+          file=builds/php_8.1-nts+ubuntu22.04.tar.zst
+          tar -I zstd -xOf "$file" ./var/lib/dpkg/status-diff > /tmp/status
+          awk -v RS='' '/^Package: php8.1-cli\n/ {print}' /tmp/status | grep '^Version: .*+debsuryorg'
+          tar -I zstd -tf "$file" | grep -E 'sources.list.d/.*(php|sury)|sury.*keyring|sury-mirrors.txt$'
+          sha256sum "$file"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sury-cache
+          path: builds/php_8.1-nts+ubuntu22.04.tar.zst
+          retention-days: 3
+  launchpad:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner_source: [launchpad, sury]
+    uses: ./.github/workflows/restore.yml
+    with:
+      cache: launchpad
+      runner_source: ${{ matrix.runner_source }}
+  sury-restore:
+    needs: sury
+    strategy:
+      fail-fast: false
+      matrix:
+        runner_source: [launchpad, sury]
+    uses: ./.github/workflows/restore.yml
+    with:
+      cache: sury
+      runner_source: ${{ matrix.runner_source }}

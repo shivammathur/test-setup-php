@@ -1,0 +1,59 @@
+name: Restore PHP cache and verify repository migration
+on:
+  workflow_call:
+    inputs:
+      cache:
+        type: string
+        required: true
+      runner_source:
+        type: string
+        required: true
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      CACHE_SOURCE: ${{ inputs.cache }}
+      RUNNER_SOURCE: ${{ inputs.runner_source }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: 5781b85602e15cfd722bd58e7604c3c1d9c87f70
+          path: action
+          persist-credentials: false
+      - if: inputs.cache == 'sury'
+        uses: actions/download-artifact@v4
+        with:
+          name: sury-cache
+          path: staged
+      - name: Set up the runner with the released Launchpad cache
+        run: |
+          curl -fsSL --retry 2 https://github.com/shivammathur/php-ubuntu/releases/latest/download/install.sh -o "$RUNNER_TEMP/installer"
+          bash "$RUNNER_TEMP/installer" 8.1 release nts
+          bash qa/check.sh prepare
+      - if: inputs.cache == 'sury'
+        name: Point the download at the staged cache
+        run: |
+          mkdir -p staged/php-ubuntu/releases/latest/download
+          # Only change where the installer and archive are served.
+          curl -fsSL https://raw.githubusercontent.com/shivammathur/php-ubuntu/0171abdcc87ed650bf7287d72f6293739594bf6e/scripts/install.sh |
+            sed 's|https://github.com/shivammathur/php-ubuntu/releases/download/builds/|http://127.0.0.1:8765/|' > staged/php-ubuntu/releases/latest/download/install.sh
+          sed -i '/^run_script() {/a\  if [[ "$1" = php-ubuntu ]]; then local github=http://127.0.0.1:8765; fi' action/src/scripts/unix.sh
+          python3 -m http.server --bind 127.0.0.1 --directory staged 8765 > "$RUNNER_TEMP/http.log" 2>&1 &
+          for i in {1..15}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && exit 0; sleep 1; done
+          exit 1
+      - name: Run setup-php with a cache update
+        uses: ./action
+        with:
+          php-version: '8.1'
+          tools: none
+        env:
+          update: 'true'
+      - name: Verify runtime, package revision, and repository before and after explicit migration
+        run: bash qa/check.sh verify
