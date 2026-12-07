@@ -9,7 +9,8 @@ function Enable-PhpExtension { }
 function Add-Log { }
 function Add-ToolsHelper { }
 $composer_version = '2.11.3'
-$current_profile = (New-TemporaryFile).FullName
+$current_profile = Join-Path $env:RUNNER_TEMP "fallback-launcher-profile.ps1"
+New-Item -ItemType File $current_profile -Force | Out-Null
 $url = 'https://github.com/phpstan/phpstan/releases/download/2.1.0/phpstan.phar'
 $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($url))).Substring(0,16)
 Set-Content (Join-Path $env:TEMP "phpstan-$hash") -Value '<?php echo $argv[1];'
@@ -19,7 +20,8 @@ if ((& $launcher 'two words') -cne 'two words' -or $LASTEXITCODE -ne 0) { throw 
 . $current_profile
 if ((phpstan 'profile alias') -cne 'profile alias' -or $LASTEXITCODE -ne 0) { throw 'Fallback profile alias failed' }
 # Exercise the full-path profile alias that Add-Tool generates for a regular launcher.
-$current_profile = (New-TemporaryFile).FullName
+$current_profile = Join-Path $env:RUNNER_TEMP "absolute-launcher-profile.ps1"
+New-Item -ItemType File $current_profile -Force | Out-Null
 $bin_dir = Split-Path $launcher
 Add-Tool $url phpstan '-V'
 Remove-Item Alias:phpstan
