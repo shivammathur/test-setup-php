@@ -1,0 +1,62 @@
+name: Check PHP 8.6 Zephir Parser on Intel macOS
+on:
+  push:
+    branches: [test/php86-zephir-intel-20261207]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.os }} / ${{ matrix.php }} / ${{ matrix.route }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel]
+        php: ['8.6']
+        route: [develop, widened]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 0e044b8c77d779014543052f84f42a77fe697c49
+          path: action
+          persist-credentials: false
+      - name: Prepare installer comparison
+        shell: bash
+        env:
+          ROUTE: ${{ matrix.route }}
+        run: |
+          cat > probe.php <<'PHP'
+          <?php
+          $dir = ini_get('extension_dir');
+          $files = preg_grep('/(?:blackfire|ioncube|zephir_parser|swow|raphf|(?:php_)?http)[^\/\\\\]*\.(so|dll)$/i', array_map('basename', glob($dir.'/*') ?: []));
+          $mods = [];
+          foreach (['blackfire','ionCube Loader','zephir_parser','swow','http','raphf'] as $ext) { $mods[$ext] = extension_loaded($ext) ? (phpversion($ext) ?: true) : false; }
+          echo 'EXT_AUDIT ',json_encode([$argv[1],PHP_VERSION,php_uname('m'),array_values($files),$mods]),PHP_EOL;
+          PHP
+          python - <<'PYTHON'
+          import os
+          from pathlib import Path
+          root = Path('action')
+          if os.environ['ROUTE'] == 'widened':
+              f=root/'dist/index.js'
+              s=f.read_text()
+              assert s.count(r'8\.[0-5]')==11
+              f.write_text(s.replace(r'8\.[0-5]',r'8\.[0-7]'))
+          for file in ['linux.sh','darwin.sh','win32.ps1']:
+              f=root/'src/scripts'/file
+              expr='php "$env:GITHUB_WORKSPACE/probe.php" before' if file.endswith('.ps1') else 'php "$GITHUB_WORKSPACE/probe.php" before'
+              with f.open('a') as handle: handle.write('\n'+expr+'\n')
+          PYTHON
+      - name: Install requested extensions
+        uses: ./action
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: zephir_parser
+          tools: none
+          coverage: none
+      - name: Record which modules loaded
+        if: always()
+        shell: bash
+        run: php probe.php after
