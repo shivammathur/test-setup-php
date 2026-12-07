@@ -1,0 +1,45 @@
+name: Check published staging indexes on Windows
+on:
+  push:
+    branches: [test/winlibs-liblzma-5.8.5-20261207]
+    paths: [canonical-series.json, .github/workflows/check-staging-indexes.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025-vs2026]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch staging indexes using the builder's standard URLs
+        shell: pwsh
+        run: |
+          $results = foreach ($index in (Get-Content canonical-series.json -Raw | ConvertFrom-Json)) {
+              $response = Invoke-WebRequest -Uri $index.url -UseBasicParsing -TimeoutSec 45
+              $bytes = $response.RawContentStream.ToArray()
+              $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+              [pscustomobject]@{
+                  name = $index.name
+                  url = $index.url
+                  sha256 = $hash
+                  expected = $index.sha256
+                  observed = [DateTimeOffset]::UtcNow
+                  cachedAt = $response.Headers['CDN-CachedAt'] -join ', '
+                  modified = $response.Headers['Last-Modified'] -join ', '
+              }
+          }
+          $results | ConvertTo-Json -Depth 3 | Set-Content results.json
+          $stale = @($results | Where-Object { $_.sha256 -ne $_.expected })
+          if ($stale.Count) { throw "Stale staging indexes on this runner: $($stale.name -join ', ')" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-indexes-${{ matrix.runner }}
+          path: results.json
+          if-no-files-found: error
