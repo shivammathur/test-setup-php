@@ -26,17 +26,19 @@ jobs:
       - name: Verify enabled modules
         shell: bash
         run: php qa/modules.php
-      - name: Request a prerelease and arbitrary suffix on already enabled modules
+      - name: Request a prerelease and arbitrary suffix on the pre-installed PHP
         uses: ./action
         with:
-          php-version: '8.3'
-          extensions: json-8.3.37beta1, mbstring-arbitrary-suffix
+          php-version: pre
+          extensions: json-8.3.37beta1, mbstring-arbitrary-suffix, opcache-beta
           tools: none
         env:
           fail-fast: 'true'
       - name: Verify modules after the second setup
         shell: bash
-        run: php qa/modules.php
+        run: |
+          php qa/modules.php
+          php -r 'exit(function_exists("opcache_get_status") ? 0 : 1);'
   apt:
     name: APT / ${{ matrix.check }}
     runs-on: ubuntu-24.04

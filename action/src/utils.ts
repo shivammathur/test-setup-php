@@ -1,5 +1,6 @@
 import {fileURLToPath} from 'url';
 import fs from 'fs';
+import {spawnSync} from 'node:child_process';
 import {satisfies} from 'compare-versions';
 import * as path from 'path';
 import * as core from './core.js';
@@ -279,18 +280,27 @@ function bundledExtension(input: string, version: string, os: string) {
   // A Linux intl pin with two numeric components selects an ICU build.
   if (os === 'linux' && /^intl-\d+\.\d+$/.test(extension)) return;
   // A hyphen can also introduce a PDO driver, as in pdo-mysql or pdo-sqlsrv.
-  const match =
-    /^(pdo[-_](?:mysql|sqlite|pgsql|odbc|dblib|firebird|oci|cubrid|ibm|sqlsrv)|[^-]+)(?:-(.+))?$/.exec(
-      extension
-    );
-  if (!match?.[2]) return;
-  const name = match[1].replace(/^pdo-/, 'pdo_');
+  const [base, suffix] = extension.split(/-(.+)/);
+  if (!suffix) return;
+  let name = base;
+  if (
+    name === 'pdo' &&
+    !/^(?:v?\d+(?:\.|$)|(?:stable|beta|alpha|devel|snapshot|rc|preview)$)/.test(
+      suffix
+    )
+  ) {
+    const [driver, driverSuffix] = suffix.split(/-(.+)/);
+    if (!driverSuffix) return;
+    name = 'pdo_' + driver;
+  }
   if (bundledExtensions.has(name)) return name;
   const range =
     os === 'win32' && (name === 'oci8' || name === 'pdo_oci')
       ? '<8.3'
       : bundledVersions[name];
-  return Object.hasOwn(bundledVersions, name) && satisfies(version, range)
+  return Object.hasOwn(bundledVersions, name) &&
+    version !== 'pre' &&
+    satisfies(version, range)
     ? name
     : undefined;
 }
@@ -305,6 +315,14 @@ export async function extensionArray(
   version?: string,
   os = ''
 ): Promise<Array<string>> {
+  if (version === 'pre' && extension_csv.includes('-')) {
+    const php = spawnSync(
+      'php',
+      ['-n', '-r', 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;'],
+      {encoding: 'utf8'}
+    );
+    if (php.status === 0 && /^\d+\.\d+$/.test(php.stdout)) version = php.stdout;
+  }
   switch (extension_csv) {
     case '':
     case ' ':

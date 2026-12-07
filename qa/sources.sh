@@ -61,7 +61,13 @@ EOF
     printf '# deb-src %s %s disabled\ndeb-src %s %s main\n' "$old" "$VERSION_CODENAME" "$old" "$VERSION_CODENAME" > "$list_dir/old.list"
   fi
   setup
-  setup
+  if [[ $route == direct ]]; then
+    rc=0
+    output=$(setup) || rc=$?
+    [[ $rc -eq 1 && "$output" == *"Repository sp/php (main) already exists"* ]]
+  else
+    setup
+  fi
   idx=$(apt-get "${opts[@]}" indextargets --format '$(FILENAME)' 'Identifier: Sources')
   [[ -s "$idx" ]]
   output=$(apt-cache "${opts[@]}" showsrc "$pkg")
@@ -69,3 +75,4 @@ EOF
   grep -RE 'Types: deb deb-src|^deb-src ' "$list_dir"
   printf 'PASS %s/%s: %s has source records in %s\n' "$route" "$sources_format" "$pkg" "$idx"
 done
+bash qa/component-scope.sh
