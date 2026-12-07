@@ -1,0 +1,66 @@
+name: Verify PHP repository upgrades
+on:
+  push:
+    branches: [test/sury-upgrade-paths-20261207]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: ${{ matrix.os }} / ${{ matrix.mode }} / ${{ matrix.seed }} / PHP ${{ matrix.php }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, mode: github, seed: php-ubuntu, php: '8.1'}
+          - {os: ubuntu-22.04, mode: self-hosted, seed: php-ubuntu, php: '8.1'}
+          - {os: ubuntu-22.04, mode: github, seed: migrated-cache, php: '8.1'}
+          - {os: ubuntu-24.04, mode: github, seed: php-builder, php: '8.3'}
+          - {os: ubuntu-24.04, mode: self-hosted, seed: php-builder, php: '8.3'}
+          - {os: ubuntu-22.04, mode: github, seed: launchpad, php: '8.2'}
+          - {os: ubuntu-22.04, mode: self-hosted, seed: launchpad, php: '8.2'}
+          - {os: ubuntu-24.04, mode: github, seed: old-mirror, php: '8.2'}
+          - {os: ubuntu-24.04, mode: self-hosted, seed: old-mirror, php: '8.2'}
+          - {os: ubuntu-26.04, mode: github, seed: php-ubuntu, php: '8.3'}
+          - {os: ubuntu-26.04, mode: self-hosted, seed: php-ubuntu, php: '8.3'}
+    env:
+      MODE: ${{ matrix.mode }}
+      SEED: ${{ matrix.seed }}
+      PHP_SERIES: ${{ matrix.php }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 5781b85602e15cfd722bd58e7604c3c1d9c87f70
+          path: candidate
+          persist-credentials: false
+      - if: matrix.seed == 'launchpad' || matrix.seed == 'old-mirror'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: eb7c497e18156a6bbabfef1d3a82760b9eda3962
+          path: previous
+          persist-credentials: false
+      - name: Run the producer or seed its released source layout
+        run: bash probe.sh seed
+      - name: Record installed sources
+        run: bash probe.sh snapshot 'Before action'
+      - name: Run setup-php
+        uses: ./candidate
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring
+          tools: none
+        env:
+          runner: ${{ matrix.mode }}
+          update: ${{ matrix.seed == 'migrated-cache' && 'true' || 'false' }}
+      - name: Check PHP and record sources before any explicit migration
+        run: bash probe.sh snapshot 'After action'
+      - name: Exercise the APT setup used for packaged extensions
+        run: bash probe.sh add
+      - name: Verify a signed package is available from the selected source
+        run: bash probe.sh packages
