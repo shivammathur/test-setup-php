@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -eo pipefail
+shopt -s nullglob
+stage=$1
+. /etc/os-release
+if [[ $stage = prepare ]]; then
+  sudo rm -f /etc/apt/sources.list.d/{ondrej-ubuntu-php-jammy,ondrej-php,sp-php,sp-ubuntu-php-jammy,php}.{list,sources} /tmp/sp_update
+  if [[ $START = launchpad ]]; then
+    . stable/src/scripts/unix.sh
+    . stable/src/scripts/tools/ppa.sh
+    runner=github debug=release add_ppa ondrej/php
+    grep -l 'ppa.launchpadcontent.net/ondrej/php/ubuntu' /etc/apt/sources.list.d/*.{list,sources}
+  fi
+  if dpkg-query -W -f='${db:Status-Abbrev}' "php$SERIES-gnupg" 2>/dev/null | grep -q '^ii'; then
+    sudo apt-get -y remove "php$SERIES-gnupg"
+  fi
+  exit 0
+fi
+file=$(find staged -maxdepth 1 -name "php_$SERIES-nts+*.tar.zst" -printf '%f')
+count=$(grep -Fc "GET /$file HTTP/1.1\" 200" "$RUNNER_TEMP/cache-http.log" || true)
+sources=(/etc/apt/sources.list.d/*.{list,sources})
+lp=$(grep -El '^[^#].*(launchpad(content)?\.net|ppa\.setup-php\.com)/ondrej/php' "${sources[@]}" | wc -l || true)
+sury=$(grep -El '^[^#].*(packages\.sury\.org/php|ppa\.setup-php\.com/sury)' "${sources[@]}" | wc -l || true)
+php -r 'if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("SERIES") || (int)(new PDO("sqlite::memory:"))->query("select 42")->fetchColumn() !== 42) exit(1);'
+rev=$(dpkg-query -W -f='${Version}' "php$SERIES-cli")
+[[ $rev = *+debsuryorg* ]]
+test "$sury" -eq 1
+source_file=/etc/apt/sources.list.d/php.list
+grep -F debsuryorg-archive-keyring.gpg "$source_file"
+if [[ $(dpkg --print-architecture) = arm64 ]]; then grep -F ppa.setup-php.com/sury/ "$source_file"; else grep -F packages.sury.org/php/ "$source_file"; fi
+if [[ $stage = cache ]]; then
+  test "$count" -eq 1
+  if php -r 'exit(extension_loaded("gnupg") ? 0 : 1);' || [[ -f $(php-config --extension-dir)/gnupg.so ]]; then echo 'Test requires an uncached extension'; exit 1; fi
+  printf '%s' "$rev" > "$RUNNER_TEMP/cli-before"
+  sudo rm -f /tmp/sp_update
+else
+  php -r '$g=new gnupg(); if (!($g instanceof gnupg)) exit(1);'
+  extrev=$(dpkg-query -W -f='${Version}' "php$SERIES-gnupg")
+  [[ $extrev = *+debsuryorg* ]]
+  test "$rev" = "$(cat "$RUNNER_TEMP/cli-before")"
+  sudo apt-get check
+fi
+echo "COMPAT series=$SERIES start=$START action=$ACTION stage=$stage restores=$count launchpad=$lp sury=$sury cli=$rev gnupg=${extrev:-absent}" | tee -a "$GITHUB_STEP_SUMMARY"

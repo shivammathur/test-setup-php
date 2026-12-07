@@ -1,0 +1,102 @@
+name: Verify the Sury cache release layout and installer timings
+on:
+  push:
+    branches: [test/2.40.0-sury-release-layout-20261207]
+permissions:
+  contents: read
+  actions: read
+env:
+  CACHE_RUN: '47835227079'
+jobs:
+  compatibility:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+        php: ['7.4', '8.4']
+        action: ['2.40.0', '2.40.1-candidate']
+        start: [fresh, launchpad]
+    timeout-minutes: 18
+    env:
+      SERIES: ${{ matrix.php }}
+      START: ${{ matrix.start }}
+      ACTION: ${{ matrix.action }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: ${{ matrix.action == '2.40.0' && 'eb7c497e18156a6bbabfef1d3a82760b9eda3962' || '5ce7e2e576dd15b63ab967b972e95cf477a3a6a0' }}
+          path: action
+          persist-credentials: false
+      - if: matrix.start == 'launchpad'
+        uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: eb7c497e18156a6bbabfef1d3a82760b9eda3962
+          path: stable
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: shivammathur/php-ubuntu
+          run-id: ${{ env.CACHE_RUN }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.os }}-${{ matrix.php }}-release-nts
+          path: staged
+      - name: Prepare the starting repository and stage the cache
+        run: |
+          bash state.sh prepare
+          file=$(find staged -maxdepth 1 -name "php_$SERIES-nts+*.tar.zst" -printf '%f')
+          bash route-cache.sh "$file"
+      - name: Restore the cache with the action
+        uses: ./action
+        with: {php-version: '${{ matrix.php }}', tools: none}
+        env: {update: 'true', fail_fast: 'true'}
+      - name: Verify the restored runtime and source
+        run: bash state.sh cache
+      - name: Install an uncached extension with default update behavior
+        uses: ./action
+        with: {php-version: '${{ matrix.php }}', tools: none, extensions: gnupg}
+        env: {fail_fast: 'true'}
+      - name: Verify the extension, package origin, and resulting APT sources
+        run: bash state.sh extension
+  timing:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+        php: ['7.4', '8.4']
+        origin: [production, sury]
+        trial: ['1', '2', '3']
+    env:
+      SERIES: ${{ matrix.php }}
+      ORIGIN: ${{ matrix.origin }}
+      TRIAL: ${{ matrix.trial }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - if: matrix.origin == 'sury'
+        uses: actions/download-artifact@v4
+        with:
+          repository: shivammathur/php-ubuntu
+          run-id: ${{ env.CACHE_RUN }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.os }}-${{ matrix.php }}-release-nts
+          path: staged
+      - name: Stage the archive on the same local transport
+        run: |
+          mkdir -p staged
+          arch=$(dpkg --print-architecture)
+          suffix=
+          [[ $arch != arm64 ]] || suffix=_arm64
+          file=php_$SERIES-nts+ubuntu22.04$suffix.tar.zst
+          if [[ $ORIGIN = production ]]; then
+            curl -fsSL --retry 2 "https://github.com/shivammathur/php-ubuntu/releases/download/builds/$file" -o "staged/$file"
+          fi
+          bash route-cache.sh "$file"
+      - name: Time the complete production install.sh on a fresh runner
+        run: python3 measure.py
