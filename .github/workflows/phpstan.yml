@@ -1,0 +1,70 @@
+name: PHPStan checksum selection
+on: push
+permissions:
+  contents: read
+jobs:
+  phar:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    env:
+      update: false
+      fail-fast: true
+      PHPSTAN_SHA256: f9b7ebabd110dcf628c8f62f7a974b07b54cb0bb62cf9142d8db17dbc6cd39fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Reject a wrong checksum before installing PHPStan
+        id: mismatch
+        continue-on-error: true
+        uses: shivammathur/setup-php@0e044b8c77d779014543052f84f42a77fe697c49
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.1.31@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - name: Assert the checksum rejection
+        shell: bash
+        run: test '${{ steps.mismatch.outcome }}' = failure
+      - name: Install the checksum-pinned PHAR
+        uses: shivammathur/setup-php@0e044b8c77d779014543052f84f42a77fe697c49
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.1.31@sha256:${{ env.PHPSTAN_SHA256 }}
+      - name: Check executable and release digest
+        shell: pwsh
+        run: |
+          if ((phpstan --version) -notmatch '2\.1\.31$') { throw 'Wrong CLI version' }
+          python check.py phar
+      - name: Reselect the PHAR from the cache
+        uses: shivammathur/setup-php@0e044b8c77d779014543052f84f42a77fe697c49
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.1.31@sha512:${{ env.PHPSTAN_SHA512 }}
+      - name: Check the restored CLI and digest
+        shell: pwsh
+        run: |
+          if ((phpstan --version) -notmatch '2\.1\.31$') { throw 'Wrong PHPStan version from cache' }
+          python check.py phar
+  composer:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    env:
+      update: false
+      fail-fast: true
+      PHPSTAN_SHA256: f9b7ebabd110dcf628c8f62f7a974b07b54cb0bb62cf9142d8db17dbc6cd39fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Use scoped Composer for an ordinary version
+        uses: shivammathur/setup-php@0e044b8c77d779014543052f84f42a77fe697c49
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.1.30
+      - name: Check Composer package and active CLI
+        shell: pwsh
+        run: |
+          python check.py composer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((phpstan --version) -notmatch '2\.1\.30$') { throw 'Wrong Composer PHPStan version' }
