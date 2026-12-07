@@ -1,0 +1,41 @@
+name: Upgrade an older PHP patch
+on: push
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - name: Seed an official archived PHP patch
+        shell: pwsh
+        run: |
+          $dir = 'C:\tools\php'
+          if (Test-Path $dir) { Move-Item $dir (Join-Path $env:RUNNER_TEMP image-php) }
+          $zip = Join-Path $env:RUNNER_TEMP php-8.4.26.zip
+          Invoke-WebRequest https://downloads.php.net/~windows/releases/archives/php-8.4.26-nts-Win32-vs17-x64.zip -OutFile $zip
+          Expand-Archive $zip -DestinationPath $dir
+          Copy-Item "$dir\php.ini-production" "$dir\php.ini"
+          if ((& "$dir\php.exe" -n -r 'echo PHP_VERSION;') -ne '8.4.26') { throw 'Wrong seed version' }
+      - name: Keep 8.4.26
+        id: keep
+        uses: shivammathur/setup-php@3c7d312071e2fa4534e8c76cbf22954a15233d45
+        with:
+          php-version: pre-installed
+          tools: none
+        env:
+          update: false
+      - name: Verify the installed patch
+        run: |
+          if ('${{ steps.keep.outputs.php-version }}' -ne '8.4.26' -or (php -n -r 'echo PHP_VERSION;') -ne '8.4.26') { throw 'Unexpected update' }
+      - name: Update the same PHP series by default
+        id: refreshed
+        uses: shivammathur/setup-php@3c7d312071e2fa4534e8c76cbf22954a15233d45
+        with:
+          php-version: pre-installed
+          tools: none
+      - name: Verify the upgrade
+        run: |
+          $actual = php -n -r 'echo PHP_VERSION;'
+          if ($actual -ne '${{ steps.refreshed.outputs.php-version }}' -or $actual -notlike '8.4.*' -or [version]$actual -le [version]'8.4.26') { throw "Expected a newer patch, got $actual" }
+          "8.4.26 -> $actual" >> $env:GITHUB_STEP_SUMMARY
+          Write-Output "Verified 8.4.26 -> $actual"

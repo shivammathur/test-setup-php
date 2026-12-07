@@ -1,0 +1,60 @@
+name: Upsun installation and failure reporting
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install a pinned release
+        uses: shivammathur/setup-php@3c7d312071e2fa4534e8c76cbf22954a15233d45
+        with:
+          php-version: '8.4'
+          tools: upsun:5.16.0
+        env:
+          fail-fast: true
+      - run: python check_upsun.py 5.16.0
+      - name: Reject a missing release with an older executable on PATH
+        id: reject
+        continue-on-error: true
+        uses: shivammathur/setup-php@3c7d312071e2fa4534e8c76cbf22954a15233d45
+        with:
+          php-version: '8.4'
+          tools: upsun-cli:9999.0.0
+        env:
+          update: false
+          fail-fast: true
+      - name: Check the failed step and both existing commands
+        run: |
+          test '${{ steps.reject.outcome }}' = failure
+          python check_upsun.py 5.16.0
+      - name: Continue after an optional tool fails
+        uses: shivammathur/setup-php@3c7d312071e2fa4534e8c76cbf22954a15233d45
+        with:
+          php-version: '8.4'
+          tools: upsun:9999.0.0
+        env:
+          update: false
+      - run: python check_upsun.py 5.16.0
+      - name: Install the latest release over the pinned release
+        uses: shivammathur/setup-php@3c7d312071e2fa4534e8c76cbf22954a15233d45
+        with:
+          php-version: '8.4'
+          tools: upsun-cli
+        env:
+          update: false
+          fail-fast: true
+      - name: Check both latest executables
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/upsun/cli/releases/latest --jq .tag_name)
+          python check_upsun.py "${tag#v}"
