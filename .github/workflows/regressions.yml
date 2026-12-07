@@ -1,0 +1,62 @@
+name: Setup PHP regression checks
+on: [push]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['pre-installed', '8.0']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: fd758c422d644ba1979e43634abab4ccf8a65b99
+          path: action
+      - uses: ./action
+        with:
+          php-version: '8.3'
+      - name: Check installer errors and ordinary PHP
+        if: matrix.version == 'pre-installed'
+        env:
+          runner_kind: github
+        run: bash qa/asan-failure.sh
+      - name: Install ASAN build
+        uses: ./action
+        with:
+          php-version: ${{ matrix.version }}
+        env:
+          asan: 'true'
+      - name: Run and inspect the instrumented CLI
+        env:
+          EXPECTED: ${{ matrix.version == 'pre-installed' && '8.3' || matrix.version }}
+        run: |
+          php -n -r 'echo PHP_VERSION, " ", PHP_EXTENSION_DIR, PHP_EOL; exit(PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION === getenv("EXPECTED") && str_ends_with(PHP_EXTENSION_DIR, "-asan") ? 0 : 1);'
+          ldd "$(command -v php)" | grep 'libasan\.so'
+  apt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: fd758c422d644ba1979e43634abab4ccf8a65b99
+          path: action
+      - run: bash qa/suites.sh
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: fd758c422d644ba1979e43634abab4ccf8a65b99
+          path: action
+      - uses: ./action
+        with:
+          php-version: '8.3'
+      - name: Run the PHAR through cmd and the PowerShell profile
+        run: ./qa/windows-path.ps1
