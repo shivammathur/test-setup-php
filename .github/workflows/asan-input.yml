@@ -1,0 +1,53 @@
+name: ASAN input checks
+on: [push]
+permissions:
+  contents: read
+jobs:
+  inputs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 100b4c82c11769bf39ab7ee51a3fdd2e59f8709e
+          path: action
+      - name: Pre-installed PHP with ASAN disabled
+        uses: ./action
+        with:
+          php-version: pre-installed
+        env:
+          asan: 'false'
+      - name: Reject pre-installed with ASAN
+        id: preinstalled
+        continue-on-error: true
+        uses: ./action
+        with:
+          php-version: pre-installed
+        env:
+          asan: 'true'
+      - name: Reject the pre alias with uppercase ASAN
+        id: alias
+        continue-on-error: true
+        uses: ./action
+        with:
+          php-version: pre
+        env:
+          ASAN: 'true'
+      - name: Check both failures and ASAN environment
+        env:
+          PREINSTALLED: ${{ steps.preinstalled.outcome }}
+          ALIAS: ${{ steps.alias.outcome }}
+        run: |
+          test "$PREINSTALLED" = failure
+          test "$ALIAS" = failure
+          test -z "${ASAN_OPTIONS:-}"
+      - name: Install an explicit ASAN version
+        uses: ./action
+        with:
+          php-version: '8.0'
+        env:
+          asan: 'true'
+      - name: Verify the running PHP build
+        run: |
+          php -n -r 'echo PHP_VERSION, " ", PHP_EXTENSION_DIR, PHP_EOL; exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 0 && str_ends_with(PHP_EXTENSION_DIR, "-asan") ? 0 : 1);'
+          ldd "$(command -v php)" | grep 'libasan\.so'
