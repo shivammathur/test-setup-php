@@ -1,0 +1,44 @@
+name: Verify PHP 8.6 Blackfire and Windows HTTP
+on:
+  push:
+    branches: [test/php86-blackfire-http-release-20261207]
+permissions:
+  contents: read
+jobs:
+  extensions:
+    name: ${{ matrix.os }} / ${{ matrix.extensions }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, extensions: blackfire}
+          - {os: macos-15, extensions: blackfire}
+          - {os: windows-2022, extensions: 'blackfire, http'}
+          - {os: windows-2022, extensions: 'blackfire, pecl_http'}
+          - {os: windows-2022, extensions: 'blackfire, raphf, pecl_http-4.3.1', pin: '4.3.1'}
+    steps:
+      - uses: shivammathur/setup-php@7ab4300e88dd9b374092535043416f2391685ba4
+        with:
+          php-version: '8.6'
+          extensions: ${{ matrix.extensions }}
+          coverage: none
+          tools: none
+          fail-fast: true
+      - name: Verify modules in the PHP CLI
+        shell: bash
+        env:
+          EXPECT_HTTP: ${{ runner.os == 'Windows' && '1' || '0' }}
+          HTTP_PIN: ${{ matrix.pin }}
+        run: |
+          php -r '
+            $modules = getenv("EXPECT_HTTP") === "1" ? ["blackfire", "http", "raphf"] : ["blackfire"];
+            if (PHP_MAJOR_VERSION !== 8 || PHP_MINOR_VERSION !== 6) { exit(1); }
+            foreach ($modules as $module) {
+              if (!extension_loaded($module)) { fwrite(STDERR, "Missing $module\n"); exit(1); }
+              printf("PHP %s loaded %s %s\n", PHP_VERSION, $module, phpversion($module));
+            }
+            $pin = getenv("HTTP_PIN");
+            if ($pin !== false && $pin !== "" && phpversion("http") !== $pin) { exit(1); }
+          '
