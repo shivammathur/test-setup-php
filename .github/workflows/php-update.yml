@@ -1,0 +1,79 @@
+name: PHP patch updates and opt-out
+on: push
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  installed:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, windows-2022, windows-2025, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install the test series
+        uses: shivammathur/setup-php@77fbb29bdca3268c5ef165e1567ccf197be10a09
+        with:
+          php-version: '8.4'
+          tools: none
+        env:
+          update: false
+      - run: python fingerprint.py mark
+      - name: Keep the pre-installed patch
+        uses: shivammathur/setup-php@77fbb29bdca3268c5ef165e1567ccf197be10a09
+        id: keep
+        with:
+          php-version: pre-installed
+          tools: none
+        env:
+          update: false
+      - run: python fingerprint.py check "${{ steps.keep.outputs.php-version }}"
+      - name: Update the pre-installed series by default
+        uses: shivammathur/setup-php@77fbb29bdca3268c5ef165e1567ccf197be10a09
+        id: update
+        with:
+          php-version: pre-installed
+          tools: none
+      - run: python fingerprint.py update "${{ steps.update.outputs.php-version }}"
+  variants:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, variant: asan}
+          - {os: ubuntu-22.04, variant: debug}
+          - {os: ubuntu-24.04, variant: zts}
+          - {os: macos-15, variant: zts-debug}
+          - {os: windows-2025, variant: zts-debug}
+    name: ${{ matrix.os }} / ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Seed ordinary PHP
+        uses: shivammathur/setup-php@77fbb29bdca3268c5ef165e1567ccf197be10a09
+        with:
+          php-version: '8.4'
+          tools: none
+      - name: Request the missing variant
+        uses: shivammathur/setup-php@77fbb29bdca3268c5ef165e1567ccf197be10a09
+        with:
+          php-version: '8.4'
+          tools: none
+        env: &variant
+          update: false
+          asan: ${{ matrix.variant == 'asan' }}
+          debug: ${{ contains(matrix.variant, 'debug') }}
+          phpts: ${{ contains(matrix.variant, 'zts') && 'ts' || 'nts' }}
+      - run: python fingerprint.py variant "${{ matrix.variant }}"
+      - run: python fingerprint.py mark
+      - name: Reuse the requested variant
+        id: repeat
+        uses: shivammathur/setup-php@77fbb29bdca3268c5ef165e1567ccf197be10a09
+        with:
+          php-version: '8.4'
+          tools: none
+        env: *variant
+      - run: python fingerprint.py check "${{ steps.repeat.outputs.php-version }}"
