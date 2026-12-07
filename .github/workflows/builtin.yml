@@ -1,0 +1,29 @@
+name: Windows built-in extension handling
+on: push
+permissions:
+  contents: read
+jobs:
+  builtin:
+    name: Windows PHP 8.3 (fail-fast ${{ matrix.fail-fast }})
+    runs-on: windows-2022
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        fail-fast: ['true', 'false']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./action
+        with:
+          php-version: '8.3'
+          extensions: json-0.0.1, json-beta, mbstring-stable
+          tools: none
+        env:
+          fail-fast: ${{ matrix.fail-fast }}
+      - name: Verify JSON in PHP without an ini file and the enabled shared module
+        shell: bash
+        run: |
+          php -n -r 'if (!extension_loaded("json") || json_decode("42") !== 42) exit(1); echo "Built-in JSON ", phpversion("json"), PHP_EOL;'
+          php -r 'if (!extension_loaded("mbstring")) exit(1); echo "Enabled mbstring ", phpversion("mbstring"), PHP_EOL;'
