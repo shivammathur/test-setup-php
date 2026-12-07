@@ -1,0 +1,28 @@
+name: PHP 8.6 extension installer comparison
+on:
+  push:
+    branches: [test/release-2401-php86-extensions-20261207]
+permissions:
+  contents: read
+jobs:
+  extensions:
+    name: ${{ matrix.os }} / PHP ${{ matrix.php }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+        php: ['8.5', '8.6']
+    steps:
+      - uses: shivammathur/setup-php@0e044b8c77d779014543052f84f42a77fe697c49
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ runner.os == 'Windows' && 'blackfire, pecl_http' || 'blackfire' }}
+          coverage: none
+      - name: Verify loaded extensions
+        shell: bash
+        env:
+          REQUESTED: ${{ runner.os == 'Windows' && 'blackfire,http' || 'blackfire' }}
+        run: |
+          php -r '$missing = false; foreach (explode(",", getenv("REQUESTED")) as $ext) { $ok = extension_loaded($ext); printf("PHP %s | %s | %s\n", PHP_VERSION, $ext, $ok ? phpversion($ext) : "MISSING"); $missing = $missing || !$ok; } exit((int) $missing);'
