@@ -1,0 +1,53 @@
+name: Verify source indexes and bundled extensions
+on: push
+permissions:
+  contents: read
+jobs:
+  extensions:
+    name: Bundled extensions / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Disable shared modules and enable bundled modules with suffixes
+        uses: ./action
+        with:
+          php-version: '8.3'
+          extensions: none, json-0.0.1, mbstring-beta, curl-0.0.1
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Verify enabled modules
+        shell: bash
+        run: php qa/modules.php
+      - name: Request a prerelease and arbitrary suffix on already enabled modules
+        uses: ./action
+        with:
+          php-version: '8.3'
+          extensions: json-8.3.37beta1, mbstring-arbitrary-suffix
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Verify modules after the second setup
+        shell: bash
+        run: php qa/modules.php
+  apt:
+    name: APT / ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [primary, mirror, direct, debian, live]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Migrate sources and read the signed source and package indexes
+        run: bash qa/sources.sh "${{ matrix.check }}"
