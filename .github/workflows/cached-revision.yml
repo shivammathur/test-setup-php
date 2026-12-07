@@ -1,0 +1,46 @@
+name: Verify cached PHP package revision after Sury migration
+on:
+  push:
+    branches: [test/sury-cached-jammy-package-revision-20261207]
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 5781b85602e15cfd722bd58e7604c3c1d9c87f70
+          persist-credentials: false
+      - name: Install from the released php-ubuntu archive
+        run: |
+          curl -fsSL --retry 2 https://github.com/shivammathur/php-ubuntu/releases/latest/download/install.sh -o "$RUNNER_TEMP/producer"
+          bash "$RUNNER_TEMP/producer" 8.1 release nts
+          dpkg-query -W php8.1-cli
+      - name: Migrate to Sury and upgrade installed PHP packages
+        run: |
+          . /etc/os-release
+          . src/scripts/unix.sh
+          . src/scripts/tools/ppa.sh
+          runner=github debug=release add_ppa ondrej/php
+          mapfile -t installed < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'php8.1*' | awk '$1=="ii" {print $2}')
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold install "${installed[@]}"
+          dpkg-query -W -f='${Version}\n' php8.1-cli | tee "$RUNNER_TEMP/php-before"
+          php -v | head -1
+      - name: Run setup-php with cached updates enabled
+        uses: ./
+        with:
+          php-version: '8.1'
+          tools: none
+        env:
+          update: 'true'
+      - name: Compare the before and after Debian package revisions
+        run: |
+          before=$(cat "$RUNNER_TEMP/php-before")
+          after=$(dpkg-query -W -f='${Version}' php8.1-cli)
+          printf 'Before: %s\nAfter: %s\n' "$before" "$after" | tee -a "$GITHUB_STEP_SUMMARY"
+          if dpkg --compare-versions "$after" lt "$before"; then echo 'Cached update downgraded php8.1-cli' | tee -a "$GITHUB_STEP_SUMMARY"; fi
+          apt-cache policy php8.1-cli
+          php -r 'echo PHP_VERSION, " PDO SQLite ", (new PDO("sqlite::memory:"))->query("select 42")->fetchColumn(), PHP_EOL;'
