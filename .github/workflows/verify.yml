@@ -1,0 +1,47 @@
+name: Trace APT repair when changing cache source
+on:
+  push:
+    branches: [test/ubuntu-cache-transition-timings-20261207]
+permissions:
+  contents: read
+  actions: read
+env:
+  CACHE_RUN: '47835227079'
+jobs:
+  timing:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+        php: ['7.4', '8.4']
+        origin: [production, sury]
+        trial: ['1', '2']
+    env:
+      SERIES: ${{ matrix.php }}
+      ORIGIN: ${{ matrix.origin }}
+      TRIAL: ${{ matrix.trial }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with:
+          repository: shivammathur/php-ubuntu
+          run-id: ${{ env.CACHE_RUN }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.os }}-${{ matrix.php }}-release-nts
+          path: samples/sury
+      - name: Stage the archive on the same local transport
+        run: |
+          mkdir -p staged samples/production
+          arch=$(dpkg --print-architecture)
+          suffix=
+          [[ $arch != arm64 ]] || suffix=_arm64
+          file=php_$SERIES-nts+ubuntu22.04$suffix.tar.zst
+          curl -fsSL --retry 2 "https://github.com/shivammathur/php-ubuntu/releases/download/builds/$file" -o "samples/production/$file"
+          ln -s "../samples/$ORIGIN/$file" "staged/$file"
+          cat "samples/sury/$file" "samples/production/$file" >/dev/null
+          bash route-cache.sh "$file"
+      - name: Time both archives on the same runner in balanced order
+        run: python3 measure.py
