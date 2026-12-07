@@ -1,0 +1,68 @@
+name: Final release comparison
+on: push
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: ${{ matrix.os }} / ${{ matrix.ref }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        ref: ['eb7c497e18156a6bbabfef1d3a82760b9eda3962', 'cb8a33a7580f894c61c225d6322341913f861c28']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          path: action
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Enable extensions without pins
+        uses: ./action
+        with:
+          php-version: '8.3'
+          extensions: json, mbstring, curl
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Request the bundled extension with a minimum stability
+        id: bundled
+        uses: ./action
+        continue-on-error: true
+        with:
+          php-version: '8.3'
+          extensions: mbstring-beta
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Determine the built-in version
+        if: runner.os == 'Windows'
+        id: json
+        run: |
+          $json = php -n -r 'echo phpversion("json");'
+          if (-not $json) { throw 'Missing JSON' }
+          "version=$json" >> $env:GITHUB_OUTPUT
+      - name: Request a different prerelease of the same numeric version
+        if: runner.os == 'Windows'
+        id: prerelease
+        continue-on-error: true
+        uses: ./action
+        with:
+          php-version: '8.3'
+          extensions: json-${{ steps.json.outputs.version }}beta1
+          tools: none
+        env:
+          fail-fast: 'true'
+      - if: runner.os == 'Linux'
+        name: Compare binary and source index targets
+        run: bash apt-sources.sh
+      - name: Record observations
+        shell: bash
+        run: |
+          echo "bundled=${{ steps.bundled.outcome }} prerelease=${{ steps.prerelease.outcome }}"
+          php -r 'foreach (["json", "mbstring"] as $e) { echo $e, "=", phpversion($e), PHP_EOL; }'
