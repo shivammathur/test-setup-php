@@ -1,0 +1,62 @@
+name: Node workflow
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run:
+    name: Run
+    runs-on: ${{ matrix.operating-system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        operating-system: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          repository: shivammathur/setup-php
+          ref: e02e900b18da02ba1e4b93f45815de75de5adbe2
+          persist-credentials: false
+
+      - name: Setup Node.js 24.x
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: 24.x
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Prettier Format Check
+        background: true
+        run: npm run format-check
+
+      - name: ESLint Check
+        background: true
+        run: npm run lint -- --no-fix
+
+      - name: TypeScript Check
+        background: true
+        run: npm run typecheck
+
+      - name: Run tests
+        background: true
+        run: npm test
+
+      - name: Run npm audit
+        background: true
+        run: npm audit
+
+      - name: Wait for checks
+        wait-all:
+
+      - name: Upload Jest coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ runner.os }}
+          path: coverage/lcov.info
+          if-no-files-found: error
