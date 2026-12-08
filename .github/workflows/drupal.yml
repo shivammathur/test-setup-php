@@ -44,9 +44,9 @@ jobs:
 
       - name: Install Composer dependencies
         run: |
-          if [ "${{ matrix.php-versions }}" = "8.3" ]; then
-            composer require --dev drupal/core-dev:11.2.10 doctrine/instantiator:^2.0.0 --no-interaction --no-update
-            composer update drupal/core-dev doctrine/instantiator --with-all-dependencies --no-interaction --no-progress --prefer-dist --optimize-autoloader
+          if [ -f composer.lock ] && ! composer check-platform-reqs --lock; then
+            # Resolve for this PHP version while preserving compatible locked packages.
+            composer update --minimal-changes --no-interaction --no-progress --prefer-dist --optimize-autoloader
           else
             composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader
           fi
@@ -67,6 +67,11 @@ jobs:
           done
           echo "Web server did not start" >&2
           exit 1
+
+      - name: Verify the Drupal document root over HTTP
+        run: |
+          curl -fsS http://127.0.0.1:8080/core/misc/drupal.js -o "$RUNNER_TEMP/drupal.js"
+          cmp web/core/misc/drupal.js "$RUNNER_TEMP/drupal.js"
 
       - name: Test with phpunit
         # Adjust the test path to match your custom modules or themes.
