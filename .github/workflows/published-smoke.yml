@@ -1,0 +1,148 @@
+{
+  "name": "Published PHP 8.6 extension smoke",
+  "on": {
+    "push": {},
+    "workflow_dispatch": {}
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "smoke": {
+      "name": "${{ matrix.extension }} / x64 / ${{ matrix.ts }}",
+      "runs-on": "windows-latest",
+      "timeout-minutes": 20,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "extension": "hrtime",
+              "ts": "nts",
+              "version": "0.6.0",
+              "install": "hrtime-0.6.0",
+              "sha256": "5534a92624fe391edd30e50bc141670eeb617d0a349c8a5684825064a4f31ca1"
+            },
+            {
+              "extension": "hrtime",
+              "ts": "ts",
+              "version": "0.6.0",
+              "install": "hrtime-0.6.0",
+              "sha256": "77767614f97ac7ba971c293b97326a1c30364655170f6719656caccf0c359090"
+            },
+            {
+              "extension": "operator",
+              "ts": "nts",
+              "version": "0.5.0",
+              "install": "operator-beta",
+              "sha256": "2000401395c26c9accd6192a08bad1bf532a2976457fee011a91d2cf775e73df"
+            },
+            {
+              "extension": "operator",
+              "ts": "ts",
+              "version": "0.5.0",
+              "install": "operator-beta",
+              "sha256": "b5eb75f56fa0549537ca55e5b7f530d4f22e44634be5d5c8d3f169b0f318e9e8"
+            },
+            {
+              "extension": "yaf",
+              "ts": "nts",
+              "version": "3.3.8",
+              "install": "yaf-3.3.8",
+              "sha256": "808a70e423e17dbcc50b39627beccfcf7ac0044e10979b140d48bb0e8062ae32"
+            },
+            {
+              "extension": "yaf",
+              "ts": "ts",
+              "version": "3.3.8",
+              "install": "yaf-3.3.8",
+              "sha256": "abb10f20578e7475930c1438f85bf4e8603dc0d3bf3340f2c3d1edd99087e146"
+            }
+          ]
+        }
+      },
+      "env": {
+        "phpts": "${{ matrix.ts }}",
+        "EXPECTED_TS": "${{ matrix.ts }}",
+        "EXPECTED_EXTENSION": "${{ matrix.extension }}",
+        "EXTENSION_INPUT": "${{ matrix.install }}",
+        "EXPECTED_VERSION": "${{ matrix.version }}",
+        "EXPECTED_DLL_SHA256": "${{ matrix.sha256 }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v6"
+        },
+        {
+          "name": "Install published extension with setup-php",
+          "id": "setup",
+          "continue-on-error": true,
+          "uses": "shivammathur/setup-php@8d7f65c05485861f2c49506d407c7270dc86dc56",
+          "with": {
+            "php-version": "8.6",
+            "extensions": "${{ matrix.install }}",
+            "coverage": "none",
+            "tools": "none",
+            "ini-values": "display_startup_errors=On"
+          },
+          "env": {
+            "fail-fast": "true"
+          }
+        },
+        {
+          "name": "Verify DLL hash, startup, reflection and runtime",
+          "if": "always()",
+          "shell": "pwsh",
+          "run": "./checks/smoke.ps1",
+          "env": {
+            "SETUP_OUTCOME": "${{ steps.setup.outcome }}"
+          }
+        },
+        {
+          "name": "Upload validation evidence",
+          "if": "always()",
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "smoke-${{ matrix.extension }}-${{ matrix.ts }}",
+            "path": "results/",
+            "if-no-files-found": "error",
+            "retention-days": 14
+          }
+        }
+      ]
+    },
+    "summary": {
+      "name": "Verify all published extensions",
+      "needs": [
+        "smoke"
+      ],
+      "if": "always()",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v6"
+        },
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "pattern": "smoke-*",
+            "path": "artifacts"
+          }
+        },
+        {
+          "name": "Check complete publication matrix",
+          "run": "python3 checks/summary.py"
+        },
+        {
+          "uses": "actions/upload-artifact@v4",
+          "if": "always()",
+          "with": {
+            "name": "published-extension-summary",
+            "path": "summary.*",
+            "if-no-files-found": "error"
+          }
+        }
+      ]
+    }
+  }
+}
