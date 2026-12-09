@@ -2,8 +2,10 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 New-Item -ItemType Directory -Force results | Out-Null
 $name = $env:EXPECTED_EXTENSION
-$module = switch ($name) { 'pecl_http' { 'http' } default { $name } }
+$module = switch ($name) { 'pecl_http' { 'http' } 'pcsc' { 'PC/SC' } default { $name } }
+$dllName = if ($name -eq 'pecl_http') { 'http' } else { $name }
 $result = [ordered]@{ extension = $name; ts = $env:EXPECTED_TS; setup = $env:SETUP_OUTCOME; input = $env:EXTENSION_INPUT; run_id = $env:GITHUB_RUN_ID; status = 'fail'; errors = @(); dlls = @() }
+if (Test-Path results/candidate.json) { $result.candidate = Get-Content results/candidate.json -Raw | ConvertFrom-Json }
 try {
     $php = (Get-Command php -ErrorAction Stop).Source
     $result.php_binary = $php
@@ -27,7 +29,7 @@ try {
     if ($LASTEXITCODE -ne 0) { $result.errors += 'php --ri failed' }
     $root = Split-Path $php
     Copy-Item "$root/php.ini" results/php.ini -ErrorAction SilentlyContinue
-    $dlls = @(Get-ChildItem "$root/ext" -File | Where-Object { $_.Name -match "^php_$([regex]::Escape($module))(_\d+)?\.dll$" })
+    $dlls = @(Get-ChildItem "$root/ext" -File | Where-Object { $_.Name -match "^php_$([regex]::Escape($dllName))(_\d+)?\.dll$" })
     if ($dlls.Count -eq 0) { $result.errors += 'Extension DLL not found' }
     foreach ($dll in $dlls) {
         $bytes = [IO.File]::ReadAllBytes($dll.FullName)
@@ -37,6 +39,7 @@ try {
         if ($machine -ne 0x8664) { $result.errors += "$($dll.Name) is not x64" }
         if (Test-Path "$root/deplister.exe") { & "$root/deplister.exe" $dll.FullName *> "results/$($dll.BaseName)-dependencies.txt" }
     }
+    if ($result.candidate -and $result.dlls[0].sha256 -ne $result.candidate.dll_sha256) { $result.errors += 'Installed DLL differs from validated candidate' }
     if ($env:SETUP_OUTCOME -ne 'success') { $result.errors += "setup-php outcome: $env:SETUP_OUTCOME" }
     if ($result.errors.Count -eq 0) { $result.status = 'pass' }
 } catch { $result.errors += ($_ | Out-String) }
