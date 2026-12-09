@@ -1,8 +1,8 @@
 diff --git a/src/scripts/extensions/add_extensions.ps1 b/src/scripts/extensions/add_extensions.ps1
-index 60cec0fe..b365df76 100644
+index 60cec0fe..597aadac 100644
 --- a/src/scripts/extensions/add_extensions.ps1
 +++ b/src/scripts/extensions/add_extensions.ps1
-@@ -110,6 +110,11 @@ Function Add-Extension {
+@@ -110,6 +110,16 @@ Function Add-Extension {
    try {
      $deps_dir = "$ext_dir\$extension-vc$($installed.VCVersion)-$arch"
      New-Item $deps_dir -Type Directory -Force > $null 2>&1
@@ -10,11 +10,16 @@ index 60cec0fe..b365df76 100644
 +      $vcList = Get-VcList -Export All | Where-Object { $_.Release -eq '2008' -and $_.Architecture -eq $arch }
 +      $vcList | Save-VcRedist -Path $env:RUNNER_TEMP > $null
 +      $vcList | Install-VcRedist -Path $env:RUNNER_TEMP > $null
++      if ($extension_version -eq '' -and -not (Test-Path "$deps_dir\IM_MOD_RL_png_.dll")) {
++        Get-File -Url https://downloads.php.net/~windows/pecl/deps/archives/ImageMagick-6.8.9-1-vc9-x86.zip -OutFile "$env:RUNNER_TEMP\imagick.zip"
++        Expand-Archive -Path "$env:RUNNER_TEMP\imagick.zip" -DestinationPath "$env:RUNNER_TEMP\imagick" -Force
++        Copy-Item "$env:RUNNER_TEMP\imagick\bin\*.dll" $deps_dir -Force
++      }
 +    }
      $cached = $extension_version -ne '' -and (Test-Path "$ext_dir\$extension-$extension_version")
      $extension_info = $null
      if(-not $cached) {
-@@ -170,6 +175,12 @@ Function Add-Extension {
+@@ -170,6 +180,12 @@ Function Add-Extension {
          if ($version -match '8.[1-4]' -and $stability -eq 'stable') {
            $minimumStability = 'snapshot'
          }
@@ -116,6 +121,18 @@ index 48a5ee17..a710f533 100644
 +    sed -i~ -e 's/XtOffsetOf/offsetof/g; s/zval_dtor(/zval_ptr_dtor_nogc(/g' geos.c
 +  fi
  }
+diff --git a/src/scripts/extensions/patches/pdo_cubrid.sh b/src/scripts/extensions/patches/pdo_cubrid.sh
+index 308b88c6..de2747b8 100644
+--- a/src/scripts/extensions/patches/pdo_cubrid.sh
++++ b/src/scripts/extensions/patches/pdo_cubrid.sh
+@@ -1,4 +1,7 @@
+ patch_pdo_cubrid() {
++  # shellcheck source=.
++  . "${scripts:?}"/extensions/patches/cubrid.sh
++  patch_cubrid
+   if [[ ${version:?} =~ ^7\.[0-2]$ ]] && [ -f cubrid_driver7.c ]; then
+     # Match the PHP 7 PDO callbacks and store zvals with the PHP 7 hash API.
+     sed -i.bak \
 diff --git a/src/scripts/tools/blackfire.ps1 b/src/scripts/tools/blackfire.ps1
 index 286bf111..2fe6a91f 100644
 --- a/src/scripts/tools/blackfire.ps1
@@ -129,3 +146,14 @@ index 286bf111..2fe6a91f 100644
      $arch_name = '386'
    }
    $cli_version = (Invoke-RestMethod https://blackfire.io/api/v1/releases).cli
+diff --git a/src/scripts/extensions/patches/cubrid.sh b/src/scripts/extensions/patches/cubrid.sh
+new file mode 100644
+index 00000000..cd405ee1
+--- /dev/null
++++ b/src/scripts/extensions/patches/cubrid.sh
+@@ -0,0 +1,5 @@
++patch_cubrid() {
++  if [ -f cci-src/cci/CMakeLists.txt ]; then
++    sed -i.bak 's/ ${CMAKE_DL_LIBS}/ LINK_PRIVATE ${CMAKE_DL_LIBS}/g' cci-src/cci/CMakeLists.txt
++  fi
++}
