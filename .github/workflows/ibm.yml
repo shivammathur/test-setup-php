@@ -1,0 +1,57 @@
+name: Windows IBM driver cache diagnostics
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  ibm:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {php: '8.2', sample: 1}
+          - {php: '8.2', sample: 2}
+          - {php: '8.6', sample: 1}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: shivammathur/setup-php
+          ref: 730d6cd236d64e2b8b509f03eb236d76dd7d3464
+          path: setup-php
+          persist-credentials: false
+      - name: Expose IBM download output
+        run: |
+          python expose-ibm-logs.py
+          git -C setup-php diff
+      - name: Install PHP and IBM extensions
+        uses: ./setup-php
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_ibm, ibm_db2
+      - name: Validate extensions and remove only the driver
+        run: |
+          php --ri pdo_ibm
+          php --ri ibm_db2
+          php -r 'foreach (["pdo_ibm", "ibm_db2"] as $extension) { if (!extension_loaded($extension)) { throw new Exception("$extension not loaded"); } }'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $phpDirectory = Split-Path (Get-Command php).Source
+          Get-FileHash "$phpDirectory\ext\php_pdo_ibm.dll", "$phpDirectory\ext\php_ibm_db2.dll", "$phpDirectory\clidriver\bin\db2cli64.dll" | Format-List
+          Remove-Item "$phpDirectory\clidriver" -Recurse -Force
+      - name: Install the driver with existing extension DLLs
+        uses: ./setup-php
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_ibm, ibm_db2
+      - name: Validate extensions after driver restoration
+        run: |
+          php --ri pdo_ibm
+          php --ri ibm_db2
+          php -r 'foreach (["pdo_ibm", "ibm_db2"] as $extension) { if (!extension_loaded($extension)) { throw new Exception("$extension not loaded"); } }'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $phpDirectory = Split-Path (Get-Command php).Source
+          Get-FileHash "$phpDirectory\ext\php_pdo_ibm.dll", "$phpDirectory\ext\php_ibm_db2.dll", "$phpDirectory\clidriver\bin\db2cli64.dll" | Format-List

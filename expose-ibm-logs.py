@@ -1,0 +1,10 @@
+from pathlib import Path
+p=Path('setup-php/src/scripts/extensions/ibm.ps1')
+s=p.read_text().replace(' > $null 2>&1','')
+s=s.replace('  } catch {\n    Add-Log','  } catch {\n    Write-Host $_.Exception.ToString()\n    Add-Log')
+p.write_text(s)
+p=Path('setup-php/src/scripts/win32.ps1')
+s=p.read_text()
+start=s.index('Function Get-File {');end=s.index('\n# Function ',start)
+old=s[start:end];new=old.replace('    } catch {\n','    } catch {\n      Write-Host $_.Exception.ToString()\n',1)
+assert old!=new;p.write_text(s[:start]+new+s[end:])
