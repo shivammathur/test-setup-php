@@ -1,0 +1,82 @@
+name: AMQP cache and rdkafka artifact validation
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    name: ${{ matrix.extension }} PHP ${{ matrix.php }} ${{ matrix.ts }}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        ts: [nts, ts]
+        target: [amqp82, amqp83, rdkafka80, rdkafka81]
+        include:
+          - target: amqp82
+            extension: amqp
+            version: 2.3.0
+            php: '8.2'
+            build: '48420970398'
+          - target: amqp83
+            extension: amqp
+            version: 2.3.0
+            php: '8.3'
+            build: '48420970398'
+          - target: rdkafka80
+            extension: rdkafka
+            version: 6.0.5
+            php: '8.0'
+            build: '48431198320'
+          - target: rdkafka81
+            extension: rdkafka
+            version: 7.0.0alpha1
+            php: '8.1'
+            build: '48431204076'
+    steps:
+      - uses: actions/checkout@v6
+      - name: Start with a clean PHP installation
+        shell: pwsh
+        run: |
+          if (Test-Path 'C:\tools\php') {
+            Move-Item 'C:\tools\php' (Join-Path $env:RUNNER_TEMP 'preinstalled-php')
+          }
+      - name: Install PHP with setup-php
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: openssl
+          tools: none
+          coverage: none
+        env:
+          phpts: ${{ matrix.ts }}
+          update: 'true'
+      - name: Install published AMQP through setup-php
+        if: matrix.extension == 'amqp'
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: amqp
+          tools: none
+          coverage: none
+        env:
+          phpts: ${{ matrix.ts }}
+      - uses: actions/download-artifact@v8
+        with:
+          repository: shivammathur/php-windows-builder
+          run-id: ${{ matrix.build }}
+          name: ${{ matrix.extension }}-${{ matrix.version }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: rebuilt
+      - name: Compare downloads and test rebuilt DLLs
+        shell: pwsh
+        run: ./scripts/validate.ps1 -Extension '${{ matrix.extension }}' -Version '${{ matrix.version }}' -PhpVersion '${{ matrix.php }}' -ThreadSafety '${{ matrix.ts }}'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.extension }}-${{ matrix.php }}-${{ matrix.ts }}
+          path: evidence/
+          if-no-files-found: error
