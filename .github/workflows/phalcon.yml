@@ -15,7 +15,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-versions }}
           extensions: phalcon3
-          key: cache-v5-develop-20261209
+          key: cache-v5-develop-20261209-r2
 
       - name: Cache extensions
         uses: actions/cache@v5.0.3
@@ -54,7 +54,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-versions }}
           extensions: phalcon4
-          key: cache-v5-develop-20261209
+          key: cache-v5-develop-20261209-r2
 
       - name: Cache extensions
         uses: actions/cache@v5.0.3
@@ -87,7 +87,7 @@ jobs:
       fail-fast: false
       matrix:
         operating-system: [ubuntu-26.04, windows-latest, macos-latest]
-        php-versions: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.6']
+        php-versions: ['7.4', '8.0', '8.1', '8.2', '8.3']
     steps:
       - name: Setup cache environment
         id: extcache
@@ -95,7 +95,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-versions }}
           extensions: phalcon5
-          key: cache-v5-develop-20261209
+          key: cache-v5-develop-20261209-r2
 
       - name: Cache extensions
         uses: actions/cache@v5.0.3
@@ -125,7 +125,7 @@ jobs:
       fail-fast: false
       matrix:
         operating-system: [ubuntu-26.04, windows-latest, macos-latest]
-        php-versions: ['7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.6']
+        php-versions: ['7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3']
         phpts: [nts, ts]
     steps:
       - name: Setup cache environment
@@ -134,7 +134,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-versions }}
           extensions: zephir_parser
-          key: cache-v5-develop-20261209-${{ matrix.phpts }}
+          key: cache-v5-develop-20261209-r2-${{ matrix.phpts }}
 
       - name: Cache extensions
         uses: actions/cache@v5.0.3

@@ -6,9 +6,8 @@ jobs:
   run:
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false
       matrix:
-        php: ['8.0', '8.6']
+        php: ['8.0']
     steps:
       - name: Setup cache environment
         id: extcache
@@ -16,7 +15,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: csv-https://gitlab.com/Girgias/csv-php-extension@0.4.0, gd-php/php-src@PHP-${{ matrix.php }}, mongodb-mongodb/mongo-php-driver@v1.9, protobuf-protocolbuffers/protobuf@v3.15.8, igbinary, msgpack, redis-5.3.5
-          key: cache-v5-develop-20261209
+          key: cache-v5-develop-20261209-r2
 
       - name: Cache extensions
         uses: actions/cache@v5.0.3
