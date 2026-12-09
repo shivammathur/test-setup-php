@@ -16,7 +16,8 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: amqp
-      - run: |
+      - shell: bash
+        run: |        
           echo "::notice::$(php -r "echo phpversion('amqp');")"
           php -v
           php -m
