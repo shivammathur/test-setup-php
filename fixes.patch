@@ -45,16 +45,17 @@ index 82aa0be4..9a76c242 100644
    esac
  }
 diff --git a/src/scripts/extensions/ibm.sh b/src/scripts/extensions/ibm.sh
-index 30248712..5a4dad73 100644
+index 30248712..e5b39e55 100644
 --- a/src/scripts/extensions/ibm.sh
 +++ b/src/scripts/extensions/ibm.sh
-@@ -46,24 +46,26 @@ add_ibm_libxml2_link() {
+@@ -46,24 +46,27 @@ add_ibm_libxml2_link() {
  
  # Function to install IBM Db2 CLI driver.
  add_cli_driver() {
 -  local os arch archive url tmp libs
 -  if [ -d "$ibm_cli" ]; then
 +  local os arch archive url tmp libs library=libdb2.so.1
++  local curl_opts=("${curl_opts[@]}" --connect-timeout 10 --retry 2)
 +  os=$(uname -s)
 +  [ "$os" = "Darwin" ] && library=libdb2.dylib
 +  if [ -s "$ibm_cli/lib/$library" ]; then
@@ -81,7 +82,7 @@ index 30248712..5a4dad73 100644
    if [ "$os" = "Linux" ]; then
      echo "$ibm_cli/lib" | sudo tee /etc/ld.so.conf.d/ibm_db2.conf >/dev/null
      sudo ldconfig
-@@ -77,11 +79,11 @@ add_cli_driver() {
+@@ -77,11 +80,11 @@ add_cli_driver() {
  
  # Function to install ibm_db2 and pdo_ibm.
  add_ibm_helper() {
@@ -148,12 +149,13 @@ index 286bf111..2fe6a91f 100644
    $cli_version = (Invoke-RestMethod https://blackfire.io/api/v1/releases).cli
 diff --git a/src/scripts/extensions/patches/cubrid.sh b/src/scripts/extensions/patches/cubrid.sh
 new file mode 100644
-index 00000000..cd405ee1
+index 00000000..2ada8727
 --- /dev/null
 +++ b/src/scripts/extensions/patches/cubrid.sh
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,6 @@
 +patch_cubrid() {
-+  if [ -f cci-src/cci/CMakeLists.txt ]; then
-+    sed -i.bak 's/ ${CMAKE_DL_LIBS}/ LINK_PRIVATE ${CMAKE_DL_LIBS}/g' cci-src/cci/CMakeLists.txt
++  if [[ ${version:?} =~ ^7\. ]] && [ -f cci-src/cci/CMakeLists.txt ]; then
++    sed -i.bak -e 's/ ${CMAKE_DL_LIBS}/ LINK_PRIVATE ${CMAKE_DL_LIBS}/g' \
++      -e 's/DEFINED EP_TARGETS/TARGET libopenssl/g' cci-src/cci/CMakeLists.txt
 +  fi
 +}

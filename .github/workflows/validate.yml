@@ -425,7 +425,7 @@
         {
           "name": "Expose installer diagnostics",
           "shell": "python {0}",
-          "run": "from pathlib import Path\nroot = Path('setup-php/src/scripts')\nfor name in ['cubrid', 'source']:\n    path = root / 'extensions' / (name + '.sh')\n    path.write_text(path.read_text().replace('>/dev/null 2>&1', ''))\npath = root / 'extensions/add_extensions.ps1'\ntext = path.read_text().replace('Install-PhpExtension @params', 'Install-PhpExtension @params -Verbose')\ntext = text.replace('    Add-Log $cross $extension \"Could not install', '    Write-Host ($_ | Out-String)\\n    Add-Log $cross $extension \"Could not install')\npath.write_text(text)\n"
+          "run": "from pathlib import Path\nroot = Path('setup-php/src/scripts')\nfor name in ['cubrid', 'source', 'ibm']:\n    path = root / 'extensions' / (name + '.sh')\n    path.write_text(path.read_text().replace('>/dev/null 2>&1', ''))\npath = root / 'extensions/add_extensions.ps1'\ntext = path.read_text().replace('Install-PhpExtension @params', 'Install-PhpExtension @params -Verbose')\ntext = text.replace('    Add-Log $cross $extension \"Could not install', '    Write-Host ($_ | Out-String)\\n    Add-Log $cross $extension \"Could not install')\npath.write_text(text)\n"
         },
         {
           "name": "Setup extension cache",
@@ -516,6 +516,110 @@
           "name": "Run Blackfire CLI",
           "shell": "bash",
           "run": "php -v\nblackfire version"
+        }
+      ]
+    },
+    "cache_fix": {
+      "name": "Phalcon cache-extensions proposed fix",
+      "runs-on": "${{ matrix.os }}",
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.0",
+              "extension": "phalcon5",
+              "ts": "nts"
+            }
+          ]
+        }
+      },
+      "env": {
+        "phpts": "${{ matrix.ts }}",
+        "EXPECTED_EXTENSIONS": "phalcon"
+      },
+      "steps": [
+        {
+          "name": "Keep patch line endings",
+          "shell": "bash",
+          "run": "git config --global core.autocrlf false"
+        },
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "actions/checkout@v5",
+          "with": {
+            "repository": "shivammathur/setup-php",
+            "ref": "e02e900b18da02ba1e4b93f45815de75de5adbe2",
+            "path": "setup-php"
+          }
+        },
+        {
+          "name": "Apply candidate fixes",
+          "shell": "bash",
+          "run": "git -C setup-php apply ../fixes.patch\ngit -C setup-php diff --check"
+        },
+        {
+          "name": "Expose installer diagnostics",
+          "shell": "python {0}",
+          "run": "from pathlib import Path\nroot = Path('setup-php/src/scripts')\nfor name in ['cubrid', 'source', 'ibm']:\n    path = root / 'extensions' / (name + '.sh')\n    path.write_text(path.read_text().replace('>/dev/null 2>&1', ''))\npath = root / 'extensions/add_extensions.ps1'\ntext = path.read_text().replace('Install-PhpExtension @params', 'Install-PhpExtension @params -Verbose')\ntext = text.replace('    Add-Log $cross $extension \"Could not install', '    Write-Host ($_ | Out-String)\\n    Add-Log $cross $extension \"Could not install')\npath.write_text(text)\n"
+        },
+        {
+          "uses": "actions/checkout@v5",
+          "with": {
+            "repository": "shivammathur/cache-extensions",
+            "ref": "566a4203069e7a8ec65272359982486cf59ce81c",
+            "path": "cache-extensions"
+          }
+        },
+        {
+          "name": "Apply proposed cache fix",
+          "shell": "bash",
+          "run": "git -C cache-extensions apply ../cache-extensions.patch\ngit -C cache-extensions diff --check"
+        },
+        {
+          "name": "Setup extension cache",
+          "id": "extcache",
+          "uses": "./cache-extensions",
+          "with": {
+            "php-version": "${{ matrix.php }}",
+            "extensions": "${{ matrix.extension }}",
+            "key": "phalcon-cache-fix-20261209-${{ hashFiles('cache-extensions.patch') }}"
+          }
+        },
+        {
+          "name": "Cache extensions",
+          "id": "cache",
+          "uses": "actions/cache@v5.0.3",
+          "with": {
+            "path": "${{ steps.extcache.outputs.dir }}",
+            "key": "${{ steps.extcache.outputs.key }}"
+          }
+        },
+        {
+          "name": "Require exact cache hit on second attempt",
+          "if": "github.run_attempt > 1",
+          "shell": "bash",
+          "env": {
+            "CACHE_HIT": "${{ steps.cache.outputs.cache-hit }}"
+          },
+          "run": "test \"$CACHE_HIT\" = true"
+        },
+        {
+          "name": "Setup PHP",
+          "uses": "./setup-php",
+          "with": {
+            "php-version": "${{ matrix.php }}",
+            "extensions": "${{ matrix.extension }}",
+            "tools": "none"
+          }
+        },
+        {
+          "name": "Check extensions and basic operations",
+          "shell": "bash",
+          "run": "php -v\nphp checks/extensions.php\nphp -r 'if (substr(phpversion(\"phalcon\"), 0, 1) !== \"5\") { exit(1); }'"
         }
       ]
     }
