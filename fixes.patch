@@ -1,5 +1,5 @@
 diff --git a/src/scripts/extensions/add_extensions.ps1 b/src/scripts/extensions/add_extensions.ps1
-index 60cec0fe..4533c1a2 100644
+index 60cec0fe..b365df76 100644
 --- a/src/scripts/extensions/add_extensions.ps1
 +++ b/src/scripts/extensions/add_extensions.ps1
 @@ -110,6 +110,11 @@ Function Add-Extension {
@@ -8,8 +8,8 @@ index 60cec0fe..4533c1a2 100644
      New-Item $deps_dir -Type Directory -Force > $null 2>&1
 +    if ($extension -eq 'imagick' -and $version -eq '5.4') {
 +      $vcList = Get-VcList -Export All | Where-Object { $_.Release -eq '2008' -and $_.Architecture -eq $arch }
-+      $vcList | Save-VcRedist -Path "$env:RUNNER_TEMP\imagick-vc2008" > $null
-+      $vcList | Install-VcRedist -Path "$env:RUNNER_TEMP\imagick-vc2008" > $null
++      $vcList | Save-VcRedist -Path $env:RUNNER_TEMP > $null
++      $vcList | Install-VcRedist -Path $env:RUNNER_TEMP > $null
 +    }
      $cached = $extension_version -ne '' -and (Test-Path "$ext_dir\$extension-$extension_version")
      $extension_info = $null
