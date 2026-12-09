@@ -1,0 +1,22 @@
+import json, os
+from pathlib import Path
+manifest = json.loads(Path('checks/manifest.json').read_text())
+expected = {(e,t) for e in manifest['extensions'] for t in ['nts','ts']} - {('parallel','nts'),('wincache','ts')}
+results = [json.loads(p.read_text()) for p in Path('artifacts').rglob('result.json')]
+actual = {(r['extension'],r['ts']) for r in results}
+missing = expected - actual
+failures = [r for r in results if r['status'] != 'pass']
+report = {'issue': manifest['issue'], 'setup_php_ref': manifest['setup_php_ref'], 'expected': len(expected), 'passed': len(results)-len(failures), 'failed': len(failures), 'missing': sorted(missing), 'unsupported': [{'extension':'parallel','ts':'nts','reason':'parallel requires ZTS'}, {'extension':'wincache','ts':'ts','reason':'Only NTS was built'}], 'results': sorted(results,key=lambda r:(r['extension'],r['ts']))}
+Path('summary.json').write_text(json.dumps(report,indent=2)+'\n')
+lines = [f"PHP 8.6 PECL smoke: {report['passed']}/{len(expected)} passed", '', f"Source: {manifest['issue']}", f"setup-php: `{manifest['setup_php_ref']}`", '', '| Extension | NTS | TS |', '|---|---|---|']
+by_key = {(r['extension'],r['ts']):r for r in results}
+for e in manifest['extensions']:
+    cells = []
+    for t in ['nts','ts']:
+        r = by_key.get((e,t))
+        cells.append((r['status'] + ' ' + str(r.get('runtime',{}).get('version',''))) if r else ('unsupported' if (e,t) not in expected else 'MISSING'))
+    lines.append(f'| {e} | {cells[0]} | {cells[1]} |')
+Path('summary.md').write_text('\n'.join(lines)+'\n')
+with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write('\n'.join(lines)+'\n')
+print('\n'.join(lines))
+if missing or failures or actual != expected: raise SystemExit(1)

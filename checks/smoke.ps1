@@ -1,0 +1,44 @@
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+New-Item -ItemType Directory -Force results | Out-Null
+$name = $env:EXPECTED_EXTENSION
+$module = switch ($name) { 'pecl_http' { 'http' } default { $name } }
+$result = [ordered]@{ extension = $name; ts = $env:EXPECTED_TS; setup = $env:SETUP_OUTCOME; status = 'fail'; errors = @(); dlls = @() }
+try {
+    $php = (Get-Command php -ErrorAction Stop).Source
+    $result.php_binary = $php
+    $result.php_sha256 = (Get-FileHash $php -Algorithm SHA256).Hash
+    $arguments = @('-d', 'display_errors=stderr', '-d', 'display_startup_errors=1', '-d', 'error_reporting=-1', '-d', 'apc.enable_cli=1', '-d', 'wincache.enablecli=1', '-d', 'opcache.enable_cli=0')
+    $out = & $php @arguments checks/smoke.php $name 2> results/stderr.txt
+    $code = $LASTEXITCODE
+    $out | Set-Content results/stdout.txt
+    $stderr = Get-Content results/stderr.txt -Raw -ErrorAction SilentlyContinue
+    if ($code -ne 0) { $result.errors += "PHP exited with $code" }
+    if ($stderr) { $result.errors += $stderr; Write-Host $stderr }
+    if ($code -eq 0 -and -not $stderr) {
+        $result.runtime = ($out -join "`n") | ConvertFrom-Json
+        if ($result.runtime.status -ne 'pass') { $result.errors += 'Runtime did not pass' }
+    }
+    & $php --ini *> results/ini.txt
+    & $php -m *> results/modules.txt
+    & $php --ri $module *> results/extension-info.txt
+    if ($LASTEXITCODE -ne 0) { $result.errors += 'php --ri failed' }
+    $root = Split-Path $php
+    Copy-Item "$root/php.ini" results/php.ini -ErrorAction SilentlyContinue
+    $dlls = @(Get-ChildItem "$root/ext" -File | Where-Object { $_.Name -match "^php_$([regex]::Escape($module))(\d+)?\.dll$" })
+    if ($dlls.Count -eq 0) { $result.errors += 'Extension DLL not found' }
+    foreach ($dll in $dlls) {
+        $bytes = [IO.File]::ReadAllBytes($dll.FullName)
+        $offset = [BitConverter]::ToInt32($bytes, 0x3c)
+        $machine = [BitConverter]::ToUInt16($bytes, $offset + 4)
+        $result.dlls += @{ name = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash; machine = $machine.ToString('X4') }
+        if ($machine -ne 0x8664) { $result.errors += "$($dll.Name) is not x64" }
+        if (Test-Path "$root/deplister.exe") { & "$root/deplister.exe" $dll.FullName *> "results/$($dll.BaseName)-dependencies.txt" }
+    }
+    if ($env:SETUP_OUTCOME -ne 'success') { $result.errors += "setup-php outcome: $env:SETUP_OUTCOME" }
+    if ($result.errors.Count -eq 0) { $result.status = 'pass' }
+} catch { $result.errors += ($_ | Out-String) }
+$result | ConvertTo-Json -Depth 10 | Tee-Object -FilePath results/result.json
+"| $name | $env:EXPECTED_TS | $($result.status) | $($result.runtime.version) |" >> $env:GITHUB_STEP_SUMMARY
+if ($result.status -ne 'pass') { exit 1 }
+exit 0
