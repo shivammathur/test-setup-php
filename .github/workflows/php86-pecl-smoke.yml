@@ -1,11 +1,11 @@
 {
   "name": "PHP 8.6 PECL extension smoke",
   "on": {
-    "push": {},
     "workflow_dispatch": {}
   },
   "permissions": {
-    "contents": "read"
+    "contents": "read",
+    "actions": "read"
   },
   "jobs": {
     "smoke": {
@@ -15,120 +15,996 @@
       "strategy": {
         "fail-fast": false,
         "matrix": {
-          "extension": [
-            "amqp",
-            "apcu",
-            "apfd",
-            "ast",
-            "awscrt",
-            "base58",
-            "bitset",
-            "brotli",
-            "bsdiff",
-            "couchbase",
-            "crypto",
-            "csv",
-            "dbase",
-            "decimal",
-            "dio",
-            "ds",
-            "ev",
-            "event",
-            "fann",
-            "geospatial",
-            "grpc",
-            "hrtime",
-            "ibm_db2",
-            "ice",
-            "igbinary",
-            "imagick",
-            "imap",
-            "ip2location",
-            "json_post",
-            "jsonpath",
-            "judy",
-            "lua",
-            "luasandbox",
-            "lzf",
-            "mailparse",
-            "maxminddb",
-            "mcrypt",
-            "md4c",
-            "memcache",
-            "memcached",
-            "mongodb",
-            "msgpack",
-            "oauth",
-            "oci8",
-            "opentelemetry",
-            "operator",
-            "parallel",
-            "parle",
-            "pcov",
-            "pcsc",
-            "pdo_ibm",
-            "pdo_oci",
-            "pdo_sqlsrv",
-            "pecl_http",
-            "phalcon",
-            "pinpoint_php",
-            "protobuf",
-            "ps",
-            "psr",
-            "raphf",
-            "rdkafka",
-            "redis",
-            "rrd",
-            "scoutapm",
-            "scrypt",
-            "seaslog",
-            "simdjson",
-            "simple_kafka_client",
-            "solr",
-            "sqlsrv",
-            "ssh2",
-            "stomp",
-            "svm",
-            "sync",
-            "taint",
-            "tensor",
-            "timezonedb",
-            "trader",
-            "translit",
-            "uploadprogress",
-            "uv",
-            "var_representation",
-            "vld",
-            "win32service",
-            "wincache",
-            "xdebug",
-            "xdiff",
-            "xhprof",
-            "xlswriter",
-            "xmldiff",
-            "xmlrpc",
-            "xpass",
-            "yac",
-            "yaconf",
-            "yaf",
-            "yaml",
-            "yar",
-            "zephir_parser",
-            "zip",
-            "zstd"
-          ],
-          "ts": [
-            "nts",
-            "ts"
-          ],
-          "exclude": [
+          "include": [
+            {
+              "extension": "amqp",
+              "ts": "nts",
+              "install": "amqp"
+            },
+            {
+              "extension": "amqp",
+              "ts": "ts",
+              "install": "amqp"
+            },
+            {
+              "extension": "apcu",
+              "ts": "nts",
+              "install": "apcu"
+            },
+            {
+              "extension": "apcu",
+              "ts": "ts",
+              "install": "apcu"
+            },
+            {
+              "extension": "apfd",
+              "ts": "nts",
+              "install": "apfd"
+            },
+            {
+              "extension": "apfd",
+              "ts": "ts",
+              "install": "apfd"
+            },
+            {
+              "extension": "ast",
+              "ts": "nts",
+              "install": "ast"
+            },
+            {
+              "extension": "ast",
+              "ts": "ts",
+              "install": "ast"
+            },
+            {
+              "extension": "awscrt",
+              "ts": "nts",
+              "install": "awscrt"
+            },
+            {
+              "extension": "awscrt",
+              "ts": "ts",
+              "install": "awscrt"
+            },
+            {
+              "extension": "base58",
+              "ts": "nts",
+              "install": "base58"
+            },
+            {
+              "extension": "base58",
+              "ts": "ts",
+              "install": "base58"
+            },
+            {
+              "extension": "bitset",
+              "ts": "nts",
+              "install": "bitset"
+            },
+            {
+              "extension": "bitset",
+              "ts": "ts",
+              "install": "bitset"
+            },
+            {
+              "extension": "brotli",
+              "ts": "nts",
+              "install": "brotli"
+            },
+            {
+              "extension": "brotli",
+              "ts": "ts",
+              "install": "brotli"
+            },
+            {
+              "extension": "bsdiff",
+              "ts": "nts",
+              "install": "bsdiff"
+            },
+            {
+              "extension": "bsdiff",
+              "ts": "ts",
+              "install": "bsdiff"
+            },
+            {
+              "extension": "couchbase",
+              "ts": "nts",
+              "install": "couchbase"
+            },
+            {
+              "extension": "couchbase",
+              "ts": "ts",
+              "install": "couchbase"
+            },
+            {
+              "extension": "crypto",
+              "ts": "nts",
+              "install": "crypto-devel"
+            },
+            {
+              "extension": "crypto",
+              "ts": "ts",
+              "install": "crypto-devel"
+            },
+            {
+              "extension": "csv",
+              "ts": "nts",
+              "install": "csv-alpha"
+            },
+            {
+              "extension": "csv",
+              "ts": "ts",
+              "install": "csv-alpha"
+            },
+            {
+              "extension": "dbase",
+              "ts": "nts",
+              "install": "dbase"
+            },
+            {
+              "extension": "dbase",
+              "ts": "ts",
+              "install": "dbase"
+            },
+            {
+              "extension": "decimal",
+              "ts": "nts",
+              "install": "decimal"
+            },
+            {
+              "extension": "decimal",
+              "ts": "ts",
+              "install": "decimal"
+            },
+            {
+              "extension": "dio",
+              "ts": "nts",
+              "install": "dio"
+            },
+            {
+              "extension": "dio",
+              "ts": "ts",
+              "install": "dio"
+            },
+            {
+              "extension": "ds",
+              "ts": "nts",
+              "install": "ds"
+            },
+            {
+              "extension": "ds",
+              "ts": "ts",
+              "install": "ds"
+            },
+            {
+              "extension": "ev",
+              "ts": "nts",
+              "install": "sockets, ev"
+            },
+            {
+              "extension": "ev",
+              "ts": "ts",
+              "install": "sockets, ev"
+            },
+            {
+              "extension": "event",
+              "ts": "nts",
+              "install": "sockets, event"
+            },
+            {
+              "extension": "event",
+              "ts": "ts",
+              "install": "sockets, event"
+            },
+            {
+              "extension": "fann",
+              "ts": "nts",
+              "install": "fann"
+            },
+            {
+              "extension": "fann",
+              "ts": "ts",
+              "install": "fann"
+            },
+            {
+              "extension": "geospatial",
+              "ts": "nts",
+              "install": "geospatial-beta"
+            },
+            {
+              "extension": "geospatial",
+              "ts": "ts",
+              "install": "geospatial-beta"
+            },
+            {
+              "extension": "grpc",
+              "ts": "nts",
+              "install": "grpc"
+            },
+            {
+              "extension": "grpc",
+              "ts": "ts",
+              "install": "grpc"
+            },
+            {
+              "extension": "hrtime",
+              "ts": "nts",
+              "install": "hrtime"
+            },
+            {
+              "extension": "hrtime",
+              "ts": "ts",
+              "install": "hrtime"
+            },
+            {
+              "extension": "ibm_db2",
+              "ts": "nts",
+              "install": "ibm_db2"
+            },
+            {
+              "extension": "ibm_db2",
+              "ts": "ts",
+              "install": "ibm_db2"
+            },
+            {
+              "extension": "ice",
+              "ts": "nts",
+              "install": "ice"
+            },
+            {
+              "extension": "ice",
+              "ts": "ts",
+              "install": "ice"
+            },
+            {
+              "extension": "igbinary",
+              "ts": "nts",
+              "install": "igbinary"
+            },
+            {
+              "extension": "igbinary",
+              "ts": "ts",
+              "install": "igbinary"
+            },
+            {
+              "extension": "imagick",
+              "ts": "nts",
+              "install": "imagick"
+            },
+            {
+              "extension": "imagick",
+              "ts": "ts",
+              "install": "imagick"
+            },
+            {
+              "extension": "imap",
+              "ts": "nts",
+              "install": "imap"
+            },
+            {
+              "extension": "imap",
+              "ts": "ts",
+              "install": "imap"
+            },
+            {
+              "extension": "ip2location",
+              "ts": "nts",
+              "install": "ip2location"
+            },
+            {
+              "extension": "ip2location",
+              "ts": "ts",
+              "install": "ip2location"
+            },
+            {
+              "extension": "json_post",
+              "ts": "nts",
+              "install": "json_post"
+            },
+            {
+              "extension": "json_post",
+              "ts": "ts",
+              "install": "json_post"
+            },
+            {
+              "extension": "jsonpath",
+              "ts": "nts",
+              "install": "jsonpath"
+            },
+            {
+              "extension": "jsonpath",
+              "ts": "ts",
+              "install": "jsonpath"
+            },
+            {
+              "extension": "judy",
+              "ts": "nts",
+              "install": "judy"
+            },
+            {
+              "extension": "judy",
+              "ts": "ts",
+              "install": "judy"
+            },
+            {
+              "extension": "lua",
+              "ts": "nts",
+              "install": "lua"
+            },
+            {
+              "extension": "lua",
+              "ts": "ts",
+              "install": "lua"
+            },
+            {
+              "extension": "luasandbox",
+              "ts": "nts",
+              "install": "luasandbox"
+            },
+            {
+              "extension": "luasandbox",
+              "ts": "ts",
+              "install": "luasandbox"
+            },
+            {
+              "extension": "lzf",
+              "ts": "nts",
+              "install": "lzf"
+            },
+            {
+              "extension": "lzf",
+              "ts": "ts",
+              "install": "lzf"
+            },
+            {
+              "extension": "mailparse",
+              "ts": "nts",
+              "install": "mailparse"
+            },
+            {
+              "extension": "mailparse",
+              "ts": "ts",
+              "install": "mailparse"
+            },
+            {
+              "extension": "maxminddb",
+              "ts": "nts",
+              "install": "maxminddb"
+            },
+            {
+              "extension": "maxminddb",
+              "ts": "ts",
+              "install": "maxminddb"
+            },
+            {
+              "extension": "mcrypt",
+              "ts": "nts",
+              "install": "mcrypt"
+            },
+            {
+              "extension": "mcrypt",
+              "ts": "ts",
+              "install": "mcrypt"
+            },
+            {
+              "extension": "md4c",
+              "ts": "nts",
+              "install": "md4c"
+            },
+            {
+              "extension": "md4c",
+              "ts": "ts",
+              "install": "md4c"
+            },
+            {
+              "extension": "memcache",
+              "ts": "nts",
+              "install": "memcache"
+            },
+            {
+              "extension": "memcache",
+              "ts": "ts",
+              "install": "memcache"
+            },
+            {
+              "extension": "memcached",
+              "ts": "nts",
+              "install": "memcached"
+            },
+            {
+              "extension": "memcached",
+              "ts": "ts",
+              "install": "memcached"
+            },
+            {
+              "extension": "mongodb",
+              "ts": "nts",
+              "install": "mongodb"
+            },
+            {
+              "extension": "mongodb",
+              "ts": "ts",
+              "install": "mongodb"
+            },
+            {
+              "extension": "msgpack",
+              "ts": "nts",
+              "install": "msgpack"
+            },
+            {
+              "extension": "msgpack",
+              "ts": "ts",
+              "install": "msgpack"
+            },
+            {
+              "extension": "oauth",
+              "ts": "nts",
+              "install": "oauth"
+            },
+            {
+              "extension": "oauth",
+              "ts": "ts",
+              "install": "oauth"
+            },
+            {
+              "extension": "oci8",
+              "ts": "nts",
+              "install": "oci8"
+            },
+            {
+              "extension": "oci8",
+              "ts": "ts",
+              "install": "oci8"
+            },
+            {
+              "extension": "opentelemetry",
+              "ts": "nts",
+              "install": "opentelemetry"
+            },
+            {
+              "extension": "opentelemetry",
+              "ts": "ts",
+              "install": "opentelemetry"
+            },
+            {
+              "extension": "operator",
+              "ts": "nts",
+              "install": "operator-beta"
+            },
+            {
+              "extension": "operator",
+              "ts": "ts",
+              "install": "operator-beta"
+            },
             {
               "extension": "parallel",
-              "ts": "nts"
+              "ts": "ts",
+              "install": "parallel"
+            },
+            {
+              "extension": "parle",
+              "ts": "nts",
+              "install": "parle-beta"
+            },
+            {
+              "extension": "parle",
+              "ts": "ts",
+              "install": "parle-beta"
+            },
+            {
+              "extension": "pcov",
+              "ts": "nts",
+              "install": "pcov"
+            },
+            {
+              "extension": "pcov",
+              "ts": "ts",
+              "install": "pcov"
+            },
+            {
+              "extension": "pcsc",
+              "ts": "nts",
+              "install": "pcsc-beta"
+            },
+            {
+              "extension": "pcsc",
+              "ts": "ts",
+              "install": "pcsc-beta"
+            },
+            {
+              "extension": "pdo_ibm",
+              "ts": "nts",
+              "install": "pdo_ibm"
+            },
+            {
+              "extension": "pdo_ibm",
+              "ts": "ts",
+              "install": "pdo_ibm"
+            },
+            {
+              "extension": "pdo_oci",
+              "ts": "nts",
+              "install": "pdo_oci"
+            },
+            {
+              "extension": "pdo_oci",
+              "ts": "ts",
+              "install": "pdo_oci"
+            },
+            {
+              "extension": "pdo_sqlsrv",
+              "ts": "nts",
+              "install": "pdo_sqlsrv"
+            },
+            {
+              "extension": "pdo_sqlsrv",
+              "ts": "ts",
+              "install": "pdo_sqlsrv"
+            },
+            {
+              "extension": "pecl_http",
+              "ts": "nts",
+              "install": "pecl_http"
+            },
+            {
+              "extension": "pecl_http",
+              "ts": "ts",
+              "install": "pecl_http"
+            },
+            {
+              "extension": "phalcon",
+              "ts": "nts",
+              "install": "phalcon"
+            },
+            {
+              "extension": "phalcon",
+              "ts": "ts",
+              "install": "phalcon"
+            },
+            {
+              "extension": "pinpoint_php",
+              "ts": "nts",
+              "install": "pinpoint_php"
+            },
+            {
+              "extension": "pinpoint_php",
+              "ts": "ts",
+              "install": "pinpoint_php"
+            },
+            {
+              "extension": "protobuf",
+              "ts": "nts",
+              "install": "protobuf"
+            },
+            {
+              "extension": "protobuf",
+              "ts": "ts",
+              "install": "protobuf"
+            },
+            {
+              "extension": "ps",
+              "ts": "nts",
+              "install": "ps"
+            },
+            {
+              "extension": "ps",
+              "ts": "ts",
+              "install": "ps"
+            },
+            {
+              "extension": "psr",
+              "ts": "nts",
+              "install": "psr"
+            },
+            {
+              "extension": "psr",
+              "ts": "ts",
+              "install": "psr"
+            },
+            {
+              "extension": "raphf",
+              "ts": "nts",
+              "install": "raphf"
+            },
+            {
+              "extension": "raphf",
+              "ts": "ts",
+              "install": "raphf"
+            },
+            {
+              "extension": "rdkafka",
+              "ts": "nts",
+              "install": "rdkafka-alpha"
+            },
+            {
+              "extension": "rdkafka",
+              "ts": "ts",
+              "install": "rdkafka-alpha"
+            },
+            {
+              "extension": "redis",
+              "ts": "nts",
+              "install": "redis"
+            },
+            {
+              "extension": "redis",
+              "ts": "ts",
+              "install": "redis"
+            },
+            {
+              "extension": "rrd",
+              "ts": "nts",
+              "install": "rrd"
+            },
+            {
+              "extension": "rrd",
+              "ts": "ts",
+              "install": "rrd"
+            },
+            {
+              "extension": "scoutapm",
+              "ts": "nts",
+              "install": "scoutapm"
+            },
+            {
+              "extension": "scoutapm",
+              "ts": "ts",
+              "install": "scoutapm"
+            },
+            {
+              "extension": "scrypt",
+              "ts": "nts",
+              "install": "scrypt"
+            },
+            {
+              "extension": "scrypt",
+              "ts": "ts",
+              "install": "scrypt"
+            },
+            {
+              "extension": "seaslog",
+              "ts": "nts",
+              "install": "seaslog"
+            },
+            {
+              "extension": "seaslog",
+              "ts": "ts",
+              "install": "seaslog"
+            },
+            {
+              "extension": "simdjson",
+              "ts": "nts",
+              "install": "simdjson"
+            },
+            {
+              "extension": "simdjson",
+              "ts": "ts",
+              "install": "simdjson"
+            },
+            {
+              "extension": "simple_kafka_client",
+              "ts": "nts",
+              "install": "simple_kafka_client"
+            },
+            {
+              "extension": "simple_kafka_client",
+              "ts": "ts",
+              "install": "simple_kafka_client"
+            },
+            {
+              "extension": "solr",
+              "ts": "nts",
+              "install": "solr"
+            },
+            {
+              "extension": "solr",
+              "ts": "ts",
+              "install": "solr"
+            },
+            {
+              "extension": "sqlsrv",
+              "ts": "nts",
+              "install": "sqlsrv"
+            },
+            {
+              "extension": "sqlsrv",
+              "ts": "ts",
+              "install": "sqlsrv"
+            },
+            {
+              "extension": "ssh2",
+              "ts": "nts",
+              "install": "ssh2"
+            },
+            {
+              "extension": "ssh2",
+              "ts": "ts",
+              "install": "ssh2"
+            },
+            {
+              "extension": "stomp",
+              "ts": "nts",
+              "install": "stomp"
+            },
+            {
+              "extension": "stomp",
+              "ts": "ts",
+              "install": "stomp"
+            },
+            {
+              "extension": "svm",
+              "ts": "nts",
+              "install": "svm-beta"
+            },
+            {
+              "extension": "svm",
+              "ts": "ts",
+              "install": "svm-beta"
+            },
+            {
+              "extension": "sync",
+              "ts": "nts",
+              "install": "sync"
+            },
+            {
+              "extension": "sync",
+              "ts": "ts",
+              "install": "sync"
+            },
+            {
+              "extension": "taint",
+              "ts": "nts",
+              "install": "taint-beta"
+            },
+            {
+              "extension": "taint",
+              "ts": "ts",
+              "install": "taint-beta"
+            },
+            {
+              "extension": "tensor",
+              "ts": "nts",
+              "install": "tensor"
+            },
+            {
+              "extension": "tensor",
+              "ts": "ts",
+              "install": "tensor"
+            },
+            {
+              "extension": "timezonedb",
+              "ts": "nts",
+              "install": "timezonedb"
+            },
+            {
+              "extension": "timezonedb",
+              "ts": "ts",
+              "install": "timezonedb"
+            },
+            {
+              "extension": "trader",
+              "ts": "nts",
+              "install": "trader"
+            },
+            {
+              "extension": "trader",
+              "ts": "ts",
+              "install": "trader"
+            },
+            {
+              "extension": "translit",
+              "ts": "nts",
+              "install": "translit-beta"
+            },
+            {
+              "extension": "translit",
+              "ts": "ts",
+              "install": "translit-beta"
+            },
+            {
+              "extension": "uploadprogress",
+              "ts": "nts",
+              "install": "uploadprogress"
+            },
+            {
+              "extension": "uploadprogress",
+              "ts": "ts",
+              "install": "uploadprogress"
+            },
+            {
+              "extension": "uv",
+              "ts": "nts",
+              "install": "uv-beta"
+            },
+            {
+              "extension": "uv",
+              "ts": "ts",
+              "install": "uv-beta"
+            },
+            {
+              "extension": "var_representation",
+              "ts": "nts",
+              "install": "var_representation"
+            },
+            {
+              "extension": "var_representation",
+              "ts": "ts",
+              "install": "var_representation"
+            },
+            {
+              "extension": "vld",
+              "ts": "nts",
+              "install": "vld-beta"
+            },
+            {
+              "extension": "vld",
+              "ts": "ts",
+              "install": "vld-beta"
+            },
+            {
+              "extension": "win32service",
+              "ts": "nts",
+              "install": "win32service"
+            },
+            {
+              "extension": "win32service",
+              "ts": "ts",
+              "install": "win32service"
             },
             {
               "extension": "wincache",
-              "ts": "ts"
+              "ts": "nts",
+              "install": "wincache-beta"
+            },
+            {
+              "extension": "xdebug",
+              "ts": "nts",
+              "install": "xdebug"
+            },
+            {
+              "extension": "xdebug",
+              "ts": "ts",
+              "install": "xdebug"
+            },
+            {
+              "extension": "xdiff",
+              "ts": "nts",
+              "install": "xdiff"
+            },
+            {
+              "extension": "xdiff",
+              "ts": "ts",
+              "install": "xdiff"
+            },
+            {
+              "extension": "xhprof",
+              "ts": "nts",
+              "install": "xhprof"
+            },
+            {
+              "extension": "xhprof",
+              "ts": "ts",
+              "install": "xhprof"
+            },
+            {
+              "extension": "xlswriter",
+              "ts": "nts",
+              "install": "xlswriter"
+            },
+            {
+              "extension": "xlswriter",
+              "ts": "ts",
+              "install": "xlswriter"
+            },
+            {
+              "extension": "xmldiff",
+              "ts": "nts",
+              "install": "xmldiff"
+            },
+            {
+              "extension": "xmldiff",
+              "ts": "ts",
+              "install": "xmldiff"
+            },
+            {
+              "extension": "xmlrpc",
+              "ts": "nts",
+              "install": "xmlrpc-beta"
+            },
+            {
+              "extension": "xmlrpc",
+              "ts": "ts",
+              "install": "xmlrpc-beta"
+            },
+            {
+              "extension": "xpass",
+              "ts": "nts",
+              "install": "xpass"
+            },
+            {
+              "extension": "xpass",
+              "ts": "ts",
+              "install": "xpass"
+            },
+            {
+              "extension": "yac",
+              "ts": "nts",
+              "install": "yac"
+            },
+            {
+              "extension": "yac",
+              "ts": "ts",
+              "install": "yac"
+            },
+            {
+              "extension": "yaconf",
+              "ts": "nts",
+              "install": "yaconf"
+            },
+            {
+              "extension": "yaconf",
+              "ts": "ts",
+              "install": "yaconf"
+            },
+            {
+              "extension": "yaf",
+              "ts": "nts",
+              "install": "yaf"
+            },
+            {
+              "extension": "yaf",
+              "ts": "ts",
+              "install": "yaf"
+            },
+            {
+              "extension": "yaml",
+              "ts": "nts",
+              "install": "yaml"
+            },
+            {
+              "extension": "yaml",
+              "ts": "ts",
+              "install": "yaml"
+            },
+            {
+              "extension": "yar",
+              "ts": "nts",
+              "install": "yar"
+            },
+            {
+              "extension": "yar",
+              "ts": "ts",
+              "install": "yar"
+            },
+            {
+              "extension": "zephir_parser",
+              "ts": "nts",
+              "install": "zephir_parser"
+            },
+            {
+              "extension": "zephir_parser",
+              "ts": "ts",
+              "install": "zephir_parser"
+            },
+            {
+              "extension": "zip",
+              "ts": "nts",
+              "install": "zip-1.22.8"
+            },
+            {
+              "extension": "zip",
+              "ts": "ts",
+              "install": "zip-1.22.8"
+            },
+            {
+              "extension": "zstd",
+              "ts": "nts",
+              "install": "zstd"
+            },
+            {
+              "extension": "zstd",
+              "ts": "ts",
+              "install": "zstd"
             }
           ]
         }
@@ -136,7 +1012,8 @@
       "env": {
         "phpts": "${{ matrix.ts }}",
         "EXPECTED_TS": "${{ matrix.ts }}",
-        "EXPECTED_EXTENSION": "${{ matrix.extension }}"
+        "EXPECTED_EXTENSION": "${{ matrix.extension }}",
+        "EXTENSION_INPUT": "${{ matrix.install }}"
       },
       "steps": [
         {
@@ -149,7 +1026,7 @@
           "uses": "shivammathur/setup-php@8d7f65c05485861f2c49506d407c7270dc86dc56",
           "with": {
             "php-version": "8.6",
-            "extensions": "${{ matrix.extension }}",
+            "extensions": "${{ matrix.install }}",
             "coverage": "${{ matrix.extension == 'xdebug' && 'xdebug' || matrix.extension == 'pcov' && 'pcov' || 'none' }}",
             "tools": "none",
             "ini-values": "display_startup_errors=On, apc.enable_cli=1, wincache.enablecli=1"

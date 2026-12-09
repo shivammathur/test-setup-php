@@ -11,6 +11,7 @@ check(extension_loaded($module), "$module did not load");
 $reflection = new ReflectionExtension($module);
 $functions = array_keys($reflection->getFunctions());
 $classes = $reflection->getClassNames();
+file_put_contents('results/runtime-before.json', json_encode(['extension' => $name, 'version' => $reflection->getVersion(), 'php' => PHP_VERSION, 'functions' => $functions, 'classes' => $classes], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
 foreach ($reflection->getFunctions() as $function) $function->getParameters();
 foreach ($reflection->getClasses() as $class) $class->getMethods();
 $behavior = true;
@@ -20,8 +21,8 @@ switch ($name) {
     case 'apcu': apcu_store('smoke', $value); check(apcu_fetch('smoke') === $value, 'APCu round trip'); break;
     case 'ast': check(ast\parse_code('<?php echo 42;', max(ast\get_supported_versions())) instanceof ast\Node, 'AST parse'); break;
     case 'brotli': check(brotli_uncompress(brotli_compress($text)) === $text, 'Brotli round trip'); break;
-    case 'decimal': check((string) (new Decimal\Decimal('1.25'))->add('2.50') === '3.75', 'Decimal arithmetic'); break;
-    case 'ds': check((new Ds\Vector($value['values']))->toArray() === $value['values'], 'Vector round trip'); break;
+    case 'decimal': check((string) Decimal\Decimal::valueOf('1.25')->add('2.50') === '3.75', 'Decimal arithmetic'); break;
+    case 'ds': check((new Ds\Seq($value['values']))->toArray() === $value['values'], 'Sequence round trip'); break;
     case 'ev': check(is_numeric(Ev::time()), 'Event loop clock'); break;
     case 'event': check((new EventBase())->getMethod() !== '', 'Event base'); break;
     case 'igbinary': check(igbinary_unserialize(igbinary_serialize($value)) === $value, 'Igbinary round trip'); break;
@@ -38,7 +39,7 @@ switch ($name) {
     case 'pdo_oci': check(in_array('oci', PDO::getAvailableDrivers(), true), 'PDO OCI registration'); break;
     case 'pdo_sqlsrv': check(in_array('sqlsrv', PDO::getAvailableDrivers(), true), 'PDO SQLSRV registration'); break;
     case 'pecl_http': check((new http\Message("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))->getResponseCode() === 200, 'HTTP parse'); break;
-    case 'phalcon': check(Phalcon\Version::get() !== '', 'Phalcon version'); break;
+    case 'phalcon': check((new Phalcon\Support\Version())->get() !== '', 'Phalcon version'); break;
     case 'rdkafka': $c = new RdKafka\Conf(); $c->set('client.id', 'php86-smoke'); check(is_array($c->dump()), 'Kafka configuration'); break;
     case 'redis': check(new Redis() instanceof Redis, 'Redis client'); break;
     case 'simdjson': check(simdjson_decode($text, true) === $value, 'SIMD JSON parse'); break;

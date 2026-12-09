@@ -3,7 +3,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 New-Item -ItemType Directory -Force results | Out-Null
 $name = $env:EXPECTED_EXTENSION
 $module = switch ($name) { 'pecl_http' { 'http' } default { $name } }
-$result = [ordered]@{ extension = $name; ts = $env:EXPECTED_TS; setup = $env:SETUP_OUTCOME; status = 'fail'; errors = @(); dlls = @() }
+$result = [ordered]@{ extension = $name; ts = $env:EXPECTED_TS; setup = $env:SETUP_OUTCOME; input = $env:EXTENSION_INPUT; run_id = $env:GITHUB_RUN_ID; status = 'fail'; errors = @(); dlls = @() }
 try {
     $php = (Get-Command php -ErrorAction Stop).Source
     $result.php_binary = $php
@@ -21,17 +21,19 @@ try {
     }
     & $php --ini *> results/ini.txt
     & $php -m *> results/modules.txt
+    $result.modules_exit = $LASTEXITCODE
     & $php --ri $module *> results/extension-info.txt
+    $result.info_exit = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) { $result.errors += 'php --ri failed' }
     $root = Split-Path $php
     Copy-Item "$root/php.ini" results/php.ini -ErrorAction SilentlyContinue
-    $dlls = @(Get-ChildItem "$root/ext" -File | Where-Object { $_.Name -match "^php_$([regex]::Escape($module))(\d+)?\.dll$" })
+    $dlls = @(Get-ChildItem "$root/ext" -File | Where-Object { $_.Name -match "^php_$([regex]::Escape($module))(_\d+)?\.dll$" })
     if ($dlls.Count -eq 0) { $result.errors += 'Extension DLL not found' }
     foreach ($dll in $dlls) {
         $bytes = [IO.File]::ReadAllBytes($dll.FullName)
         $offset = [BitConverter]::ToInt32($bytes, 0x3c)
         $machine = [BitConverter]::ToUInt16($bytes, $offset + 4)
-        $result.dlls += @{ name = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash; machine = $machine.ToString('X4') }
+        $result.dlls += @{ name = $dll.Name; file_version = $dll.VersionInfo.FileVersion; bytes = $dll.Length; sha256 = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash; machine = $machine.ToString('X4') }
         if ($machine -ne 0x8664) { $result.errors += "$($dll.Name) is not x64" }
         if (Test-Path "$root/deplister.exe") { & "$root/deplister.exe" $dll.FullName *> "results/$($dll.BaseName)-dependencies.txt" }
     }

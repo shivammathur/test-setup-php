@@ -1,0 +1,367 @@
+{
+  "name": "PHP 8.6 PECL failed-case checks",
+  "on": {
+    "push": {},
+    "workflow_dispatch": {}
+  },
+  "permissions": {
+    "contents": "read",
+    "actions": "read"
+  },
+  "jobs": {
+    "smoke": {
+      "name": "${{ matrix.extension }} / x64 / ${{ matrix.ts }}",
+      "runs-on": "windows-latest",
+      "timeout-minutes": 20,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "extension": "crypto",
+              "ts": "nts",
+              "install": "crypto-devel"
+            },
+            {
+              "extension": "crypto",
+              "ts": "ts",
+              "install": "crypto-devel"
+            },
+            {
+              "extension": "csv",
+              "ts": "nts",
+              "install": "csv-alpha"
+            },
+            {
+              "extension": "csv",
+              "ts": "ts",
+              "install": "csv-alpha"
+            },
+            {
+              "extension": "decimal",
+              "ts": "nts",
+              "install": "decimal"
+            },
+            {
+              "extension": "decimal",
+              "ts": "ts",
+              "install": "decimal"
+            },
+            {
+              "extension": "ds",
+              "ts": "nts",
+              "install": "ds"
+            },
+            {
+              "extension": "ds",
+              "ts": "ts",
+              "install": "ds"
+            },
+            {
+              "extension": "ev",
+              "ts": "nts",
+              "install": "sockets, ev"
+            },
+            {
+              "extension": "ev",
+              "ts": "ts",
+              "install": "sockets, ev"
+            },
+            {
+              "extension": "event",
+              "ts": "nts",
+              "install": "sockets, event"
+            },
+            {
+              "extension": "event",
+              "ts": "ts",
+              "install": "sockets, event"
+            },
+            {
+              "extension": "geospatial",
+              "ts": "nts",
+              "install": "geospatial-beta"
+            },
+            {
+              "extension": "geospatial",
+              "ts": "ts",
+              "install": "geospatial-beta"
+            },
+            {
+              "extension": "hrtime",
+              "ts": "nts",
+              "install": "hrtime"
+            },
+            {
+              "extension": "hrtime",
+              "ts": "ts",
+              "install": "hrtime"
+            },
+            {
+              "extension": "oci8",
+              "ts": "nts",
+              "install": "oci8"
+            },
+            {
+              "extension": "oci8",
+              "ts": "ts",
+              "install": "oci8"
+            },
+            {
+              "extension": "operator",
+              "ts": "nts",
+              "install": "operator-beta"
+            },
+            {
+              "extension": "operator",
+              "ts": "ts",
+              "install": "operator-beta"
+            },
+            {
+              "extension": "parle",
+              "ts": "nts",
+              "install": "parle-beta"
+            },
+            {
+              "extension": "parle",
+              "ts": "ts",
+              "install": "parle-beta"
+            },
+            {
+              "extension": "pcsc",
+              "ts": "nts",
+              "install": "pcsc-beta"
+            },
+            {
+              "extension": "pcsc",
+              "ts": "ts",
+              "install": "pcsc-beta"
+            },
+            {
+              "extension": "phalcon",
+              "ts": "nts",
+              "install": "phalcon"
+            },
+            {
+              "extension": "phalcon",
+              "ts": "ts",
+              "install": "phalcon"
+            },
+            {
+              "extension": "protobuf",
+              "ts": "nts",
+              "install": "protobuf"
+            },
+            {
+              "extension": "rdkafka",
+              "ts": "nts",
+              "install": "rdkafka-alpha"
+            },
+            {
+              "extension": "rdkafka",
+              "ts": "ts",
+              "install": "rdkafka-alpha"
+            },
+            {
+              "extension": "svm",
+              "ts": "nts",
+              "install": "svm-beta"
+            },
+            {
+              "extension": "svm",
+              "ts": "ts",
+              "install": "svm-beta"
+            },
+            {
+              "extension": "taint",
+              "ts": "nts",
+              "install": "taint-beta"
+            },
+            {
+              "extension": "taint",
+              "ts": "ts",
+              "install": "taint-beta"
+            },
+            {
+              "extension": "translit",
+              "ts": "nts",
+              "install": "translit-beta"
+            },
+            {
+              "extension": "translit",
+              "ts": "ts",
+              "install": "translit-beta"
+            },
+            {
+              "extension": "uv",
+              "ts": "nts",
+              "install": "uv-beta"
+            },
+            {
+              "extension": "uv",
+              "ts": "ts",
+              "install": "uv-beta"
+            },
+            {
+              "extension": "vld",
+              "ts": "nts",
+              "install": "vld-beta"
+            },
+            {
+              "extension": "vld",
+              "ts": "ts",
+              "install": "vld-beta"
+            },
+            {
+              "extension": "wincache",
+              "ts": "nts",
+              "install": "wincache-beta"
+            },
+            {
+              "extension": "xmlrpc",
+              "ts": "nts",
+              "install": "xmlrpc-beta"
+            },
+            {
+              "extension": "xmlrpc",
+              "ts": "ts",
+              "install": "xmlrpc-beta"
+            },
+            {
+              "extension": "yaf",
+              "ts": "nts",
+              "install": "yaf"
+            },
+            {
+              "extension": "yaf",
+              "ts": "ts",
+              "install": "yaf"
+            },
+            {
+              "extension": "zip",
+              "ts": "nts",
+              "install": "zip-1.22.8"
+            },
+            {
+              "extension": "zip",
+              "ts": "ts",
+              "install": "zip-1.22.8"
+            }
+          ]
+        }
+      },
+      "env": {
+        "phpts": "${{ matrix.ts }}",
+        "EXPECTED_TS": "${{ matrix.ts }}",
+        "EXPECTED_EXTENSION": "${{ matrix.extension }}",
+        "EXTENSION_INPUT": "${{ matrix.install }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "actions/checkout@v5",
+          "with": {
+            "repository": "shivammathur/setup-php",
+            "ref": "8d7f65c05485861f2c49506d407c7270dc86dc56",
+            "path": "setup-php"
+          }
+        },
+        {
+          "name": "Expose installer diagnostics",
+          "shell": "python {0}",
+          "run": "from pathlib import Path\np = Path('setup-php/src/scripts/extensions/add_extensions.ps1')\ns = p.read_text()\ns = s.replace('Install-PhpExtension @params', 'Install-PhpExtension @params -Verbose')\ns = s.replace('    Add-Log $cross $extension \"Could not install', '    Write-Host ($_ | Out-String)\\n    Add-Log $cross $extension \"Could not install')\np.write_text(s)\n"
+        },
+        {
+          "name": "Install with setup-php develop",
+          "id": "setup",
+          "continue-on-error": true,
+          "uses": "./setup-php",
+          "with": {
+            "php-version": "8.6",
+            "extensions": "${{ matrix.install }}",
+            "coverage": "${{ matrix.extension == 'xdebug' && 'xdebug' || matrix.extension == 'pcov' && 'pcov' || 'none' }}",
+            "tools": "none",
+            "ini-values": "display_startup_errors=On, apc.enable_cli=1, wincache.enablecli=1"
+          },
+          "env": {
+            "fail-fast": "true"
+          }
+        },
+        {
+          "name": "Check startup, DLL, reflection and runtime",
+          "if": "always()",
+          "shell": "pwsh",
+          "run": "./checks/smoke.ps1",
+          "env": {
+            "SETUP_OUTCOME": "${{ steps.setup.outcome }}"
+          }
+        },
+        {
+          "name": "Isolate native startup crashes",
+          "if": "always() && (matrix.extension == 'hrtime' || matrix.extension == 'yaf')",
+          "shell": "pwsh",
+          "timeout-minutes": 3,
+          "run": "./checks/startup-diagnostics.ps1"
+        },
+        {
+          "name": "Upload smoke evidence",
+          "if": "always()",
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "smoke-${{ matrix.extension }}-${{ matrix.ts }}",
+            "path": "results/",
+            "if-no-files-found": "error",
+            "retention-days": 14
+          }
+        }
+      ]
+    },
+    "summary": {
+      "name": "Combine original passes and all failed-case rechecks",
+      "if": "always()",
+      "needs": [
+        "smoke"
+      ],
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "name": "php86-pecl-summary",
+            "run-id": 48423479566,
+            "github-token": "${{ github.token }}",
+            "path": "baseline"
+          }
+        },
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "pattern": "smoke-*",
+            "path": "artifacts"
+          }
+        },
+        {
+          "name": "Check complete matrix",
+          "run": "python3 checks/summary.py",
+          "env": {
+            "REQUIRE_RECHECK": "true"
+          }
+        },
+        {
+          "uses": "actions/upload-artifact@v4",
+          "if": "always()",
+          "with": {
+            "name": "php86-pecl-summary",
+            "path": "summary.*",
+            "if-no-files-found": "error"
+          }
+        }
+      ]
+    }
+  }
+}
