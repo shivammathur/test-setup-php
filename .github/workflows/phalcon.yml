@@ -1,0 +1,98 @@
+name: Phalcon dependency cache validation
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  phalcon:
+    name: Phalcon ${{ matrix.phalcon }} / PHP ${{ matrix.php }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-26.04, php: '7.0', phalcon: '3'}
+          - {os: ubuntu-26.04, php: '7.1', phalcon: '3'}
+          - {os: ubuntu-26.04, php: '7.2', phalcon: '3'}
+          - {os: ubuntu-26.04, php: '7.3', phalcon: '3'}
+          - {os: ubuntu-26.04, php: '7.2', phalcon: '4'}
+          - {os: ubuntu-26.04, php: '7.3', phalcon: '4'}
+          - {os: ubuntu-26.04, php: '7.4', phalcon: '4'}
+          - {os: ubuntu-26.04, php: '7.4', phalcon: '5'}
+          - {os: ubuntu-26.04, php: '8.0', phalcon: '5'}
+          - {os: ubuntu-26.04, php: '8.1', phalcon: '5'}
+          - {os: ubuntu-26.04, php: '8.2', phalcon: '5'}
+          - {os: ubuntu-26.04, php: '8.3', phalcon: '5'}
+          - {os: ubuntu-22.04, php: '8.0', phalcon: '5'}
+          - {os: ubuntu-24.04, php: '8.0', phalcon: '5'}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Setup cache environment
+        id: extcache
+        uses: shivammathur/cache-extensions@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: phalcon${{ matrix.phalcon }}
+          key: phalcon-alias-fix-20261209-8d50f6a
+      - name: Cache extensions
+        id: extensions-cache
+        uses: actions/cache@v5.0.3
+        with:
+          path: ${{ steps.extcache.outputs.dir }}
+          key: ${{ steps.extcache.outputs.key }}
+      - name: Require cold miss or exact warm hit
+        env:
+          CACHE_HIT: ${{ steps.extensions-cache.outputs.cache-hit }}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            test -z "$CACHE_HIT"
+            echo 'Verified cold cache miss'
+          else
+            test "$CACHE_HIT" = true
+            echo 'Verified exact warm cache hit'
+          fi
+      - name: Install PHP
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: phalcon${{ matrix.phalcon }}
+      - name: Validate Phalcon and real dependencies
+        env:
+          PHALCON_MAJOR: ${{ matrix.phalcon }}
+        run: |
+          php -v
+          php validate-phalcon.php
+      - name: Verify cached extension binaries
+        env:
+          PHALCON_MAJOR: ${{ matrix.phalcon }}
+        run: |
+          extension_dir=$(php -r 'echo ini_get("extension_dir");')
+          manifest="$extension_dir/.phalcon-cache-proof.sha256"
+          modules=("$extension_dir/phalcon.so")
+          if [ "$PHALCON_MAJOR" = 4 ]; then modules+=("$extension_dir/psr.so"); fi
+          mkdir -p evidence
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            sha256sum "${modules[@]}" | sudo tee "$manifest"
+          else
+            test -s "$manifest"
+            sha256sum -c "$manifest"
+          fi
+          cp "$manifest" evidence/modules.sha256
+          php --ri phalcon > evidence/phalcon.txt
+          for module in "${modules[@]}"; do
+            test -s "$module"
+            file "$module" | tee -a evidence/binaries.txt
+            readelf -h "$module" >> evidence/binaries.txt
+            ldd "$module" | tee -a evidence/dependencies.txt
+          done
+          if grep -q 'not found' evidence/dependencies.txt; then exit 1; fi
+          printf '%s\n' '${{ steps.extcache.outputs.key }}' > evidence/cache-key.txt
+      - name: Upload binary validation evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: phalcon${{ matrix.phalcon }}-php${{ matrix.php }}-${{ matrix.os }}-attempt${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 3
