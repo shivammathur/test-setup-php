@@ -1,0 +1,67 @@
+name: GEOS installation diagnostics
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  geos:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, php: '8.3', sample: 1}
+          - {os: ubuntu-22.04, php: '8.3', sample: 2}
+          - {os: ubuntu-22.04, php: '8.3', sample: 3}
+          - {os: ubuntu-22.04, php: '8.6', sample: 1}
+          - {os: ubuntu-24.04, php: '8.3', sample: 1}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: shivammathur/setup-php
+          ref: 730d6cd236d64e2b8b509f03eb236d76dd7d3464
+          path: setup-php
+          persist-credentials: false
+      - name: Expose GEOS download and build output
+        run: |
+          python3 expose-geos-logs.py
+          git -C setup-php diff --stat
+      - name: Install PHP and extensions
+        uses: ./setup-php
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, xdebug, pcov, intl, gd, geos, redis, xml, soap, imagick, ast, psr, phalcon4, msgpack, gearman
+          ini-file: production
+      - name: Validate the installed GEOS module
+        run: |
+          php --ri geos
+          php -r 'if (!extension_loaded("geos")) { throw new Exception("geos not loaded"); } $reader = new GEOSWKTReader(); $polygon = $reader->read("POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))"); if ($polygon->area() != 1.0) { throw new Exception("GEOS area mismatch"); }'
+          file "$(php-config --extension-dir)/geos.so"
+          ldd "$(php-config --extension-dir)/geos.so"
+      - name: Collect downloads and build evidence
+        if: always()
+        run: |
+          mkdir -p evidence
+          for path in /tmp/geos.tar.gz /tmp/php8.patch /tmp/toString.patch /tmp/php-geos-1.0.0/config.log /tmp/php-geos-1.0.0/geos.c /tmp/php-geos-1.0.0/modules/geos.so; do
+            if [ -f "$path" ]; then
+              sudo cp "$path" evidence/
+              file "$path"
+              sha256sum "$path"
+            fi
+          done
+          for path in /tmp/php8.patch /tmp/toString.patch; do
+            if [ -f "$path" ]; then head -n 8 "$path"; fi
+          done
+          dpkg-query -W 'libgeos*' 'php*-dev' > evidence/packages.txt || true
+          apt-cache policy libgeos-dev > evidence/package-policy.txt
+          sudo chmod -R a+rX evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: geos-${{ matrix.os }}-php${{ matrix.php }}-${{ matrix.sample }}
+          path: evidence/
+          retention-days: 3
