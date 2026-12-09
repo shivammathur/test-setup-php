@@ -6,6 +6,7 @@ $module = switch ($name) { 'pecl_http' { 'http' } 'pcsc' { 'PC/SC' } default { $
 $dllName = if ($name -eq 'pecl_http') { 'http' } else { $name }
 $result = [ordered]@{ extension = $name; ts = $env:EXPECTED_TS; setup = $env:SETUP_OUTCOME; input = $env:EXTENSION_INPUT; run_id = $env:GITHUB_RUN_ID; status = 'fail'; errors = @(); dlls = @() }
 if (Test-Path results/candidate.json) { $result.candidate = Get-Content results/candidate.json -Raw | ConvertFrom-Json }
+if (Test-Path results/metadata-refresh.json) { $result.metadata_refresh = Get-Content results/metadata-refresh.json -Raw | ConvertFrom-Json }
 try {
     $php = (Get-Command php -ErrorAction Stop).Source
     $result.php_binary = $php

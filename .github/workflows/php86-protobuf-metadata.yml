@@ -1,0 +1,150 @@
+{
+  "name": "PHP 8.6 Protobuf fresh metadata validation",
+  "on": {
+    "push": {},
+    "workflow_dispatch": {}
+  },
+  "permissions": {
+    "contents": "read",
+    "actions": "read"
+  },
+  "jobs": {
+    "smoke": {
+      "name": "${{ matrix.extension }} / x64 / ${{ matrix.ts }}",
+      "runs-on": "windows-latest",
+      "timeout-minutes": 20,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "extension": "protobuf",
+              "ts": "nts",
+              "install": "protobuf-5.37.0"
+            },
+            {
+              "extension": "protobuf",
+              "ts": "ts",
+              "install": "protobuf-5.37.0"
+            }
+          ]
+        }
+      },
+      "env": {
+        "phpts": "${{ matrix.ts }}",
+        "EXPECTED_TS": "${{ matrix.ts }}",
+        "EXPECTED_EXTENSION": "${{ matrix.extension }}",
+        "EXTENSION_INPUT": "${{ matrix.install }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "actions/checkout@v5",
+          "with": {
+            "repository": "shivammathur/setup-php",
+            "ref": "23a275b5f1500dd19847161cf89614f3bce6d8c2",
+            "path": "setup-php"
+          }
+        },
+        {
+          "name": "Install PHP and PhpManager",
+          "uses": "./setup-php",
+          "with": {
+            "php-version": "8.6",
+            "extensions": "none",
+            "coverage": "none",
+            "tools": "none"
+          }
+        },
+        {
+          "name": "Refresh stale PECL release metadata for validation",
+          "shell": "pwsh",
+          "run": "./checks/refresh-pecl-metadata.ps1"
+        },
+        {
+          "name": "Install extension with setup-php fixes",
+          "id": "setup",
+          "continue-on-error": true,
+          "uses": "./setup-php",
+          "with": {
+            "php-version": "8.6",
+            "extensions": "${{ matrix.install }}",
+            "coverage": "${{ matrix.extension == 'xdebug' && 'xdebug' || matrix.extension == 'pcov' && 'pcov' || 'none' }}",
+            "tools": "none",
+            "ini-values": "display_startup_errors=On, apc.enable_cli=1, wincache.enablecli=1"
+          },
+          "env": {
+            "fail-fast": "true"
+          }
+        },
+        {
+          "name": "Check startup, DLL, reflection and runtime",
+          "if": "always()",
+          "shell": "pwsh",
+          "run": "./checks/smoke.ps1",
+          "env": {
+            "SETUP_OUTCOME": "${{ steps.setup.outcome }}"
+          }
+        },
+        {
+          "name": "Upload smoke evidence",
+          "if": "always()",
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "smoke-${{ matrix.extension }}-${{ matrix.ts }}",
+            "path": "results/",
+            "if-no-files-found": "error",
+            "retention-days": 14
+          }
+        }
+      ]
+    },
+    "summary": {
+      "name": "Combine baseline and repaired extension results",
+      "if": "always()",
+      "needs": [
+        "smoke"
+      ],
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "name": "php86-pecl-summary",
+            "run-id": 48427609776,
+            "github-token": "${{ github.token }}",
+            "path": "baseline"
+          }
+        },
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "pattern": "smoke-*",
+            "path": "artifacts"
+          }
+        },
+        {
+          "name": "Check complete matrix",
+          "run": "python3 checks/summary.py",
+          "env": {
+            "REQUIRE_RECHECK": "true"
+          }
+        },
+        {
+          "uses": "actions/upload-artifact@v4",
+          "if": "always()",
+          "with": {
+            "name": "php86-pecl-summary",
+            "path": "summary.*",
+            "if-no-files-found": "error"
+          }
+        }
+      ]
+    }
+  }
+}

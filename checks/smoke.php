@@ -60,6 +60,14 @@ switch ($name) {
     case 'pdo_sqlsrv': check(in_array('sqlsrv', PDO::getAvailableDrivers(), true), 'PDO SQLSRV registration'); break;
     case 'pecl_http': check((new http\Message("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))->getResponseCode() === 200, 'HTTP parse'); break;
     case 'phalcon': check((new Phalcon\Support\Version())->get() !== '', 'Phalcon version'); break;
+    case 'protobuf':
+        $duration = (new Google\Protobuf\Duration())->setSeconds(123)->setNanos(456);
+        $decoded = new Google\Protobuf\Duration();
+        $decoded->mergeFromString($duration->serializeToString());
+        check($decoded->getSeconds() === 123 && $decoded->getNanos() === 456, 'Protobuf binary round trip');
+        $decodedJson = new Google\Protobuf\Duration();
+        $decodedJson->mergeFromJsonString($duration->serializeToJsonString());
+        check($decodedJson->getSeconds() === 123 && $decodedJson->getNanos() === 456, 'Protobuf JSON round trip'); break;
     case 'rdkafka': $c = new RdKafka\Conf(); $c->set('client.id', 'php86-smoke'); check(is_array($c->dump()), 'Kafka configuration'); break;
     case 'redis': check(new Redis() instanceof Redis, 'Redis client'); break;
     case 'simdjson': check(simdjson_decode($text, true) === $value, 'SIMD JSON parse'); break;
