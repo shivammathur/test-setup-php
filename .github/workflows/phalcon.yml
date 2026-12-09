@@ -1,0 +1,140 @@
+name: Phalcon shared package check validation
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  phalcon:
+    name: Phalcon ${{ matrix.phalcon }} / PHP ${{ matrix.php }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, php: '8.0', phalcon: '5'}
+          - {os: ubuntu-24.04, php: '8.0', phalcon: '5'}
+          - {os: ubuntu-26.04, php: '8.0', phalcon: '5'}
+          - {os: ubuntu-22.04, php: '7.3', phalcon: '3'}
+          - {os: ubuntu-22.04, php: '7.4', phalcon: '4'}
+          - {os: ubuntu-22.04, php: '8.1', phalcon: '5'}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare PHP without Phalcon
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: none
+          coverage: none
+          tools: none
+      - name: Reset Phalcon state and record package baseline
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+        run: |
+          mkdir -p evidence
+          # Remove existing packages first so APT must install real binaries.
+          mapfile -t packages < <(dpkg-query -W -f='${binary:Package} ${db:Status-Status}\n' "php$PHP_VERSION-phalcon*" 2>/dev/null | awk '$2 == "installed" {print $1}')
+          if [ "${#packages[@]}" -gt 0 ]; then sudo apt-get purge -y "${packages[@]}"; fi
+          extension_dir=$(php -r 'echo ini_get("extension_dir");')
+          sudo rm -f "$extension_dir/phalcon.so" "$extension_dir/.phalcon-cache-proof.sha256"
+          test ! -e "$extension_dir/phalcon.so"
+          dpkg-query -W -f='${binary:Package} ${Version} ${db:Status-Status}\n' 'php8.6*' 2>/dev/null | sort > evidence/php86-before.txt || true
+          sudo cp /var/log/apt/history.log evidence/apt-history-before.txt
+      - name: Setup cache environment
+        id: extcache
+        uses: shivammathur/cache-extensions@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: phalcon${{ matrix.phalcon }}
+          key: package-candidate-20261210-v1
+      - name: Cache extensions
+        id: extensions-cache
+        uses: actions/cache@v5.0.3
+        with:
+          path: ${{ steps.extcache.outputs.dir }}
+          key: ${{ steps.extcache.outputs.key }}
+      - name: Require cold miss or exact warm hit
+        env:
+          CACHE_HIT: ${{ steps.extensions-cache.outputs.cache-hit }}
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            test -z "$CACHE_HIT"
+            echo 'Verified cold cache miss'
+          else
+            test "$CACHE_HIT" = true
+            echo 'Verified exact warm cache hit'
+          fi
+      - name: Verify restored binaries before PHP setup
+        if: github.run_attempt != 1
+        env:
+          CACHE_DIRECTORY: ${{ steps.extcache.outputs.dir }}
+        run: |
+          manifest="$CACHE_DIRECTORY/.phalcon-cache-proof.sha256"
+          test -s "$manifest"
+          sha256sum -c "$manifest"
+          mkdir -p evidence
+          cp "$manifest" evidence/restored-modules.sha256
+      - name: Install PHP
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: phalcon${{ matrix.phalcon }}
+      - name: Verify no PHP 8.6 or dummy packages were installed
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+        run: |
+          dpkg-query -W -f='${binary:Package} ${Version} ${db:Status-Status}\n' 'php8.6*' 2>/dev/null | sort > evidence/php86-after.txt || true
+          diff -u evidence/php86-before.txt evidence/php86-after.txt
+          dpkg-query -W -f='${binary:Package} ${Version} ${Architecture} ${db:Status-Status}\n' "php$PHP_VERSION-phalcon*" 2>/dev/null > evidence/phalcon-packages.txt || true
+          if grep -q ' all installed$' evidence/phalcon-packages.txt; then exit 1; fi
+          sudo cp /var/log/apt/history.log evidence/apt-history-after.txt
+          php -r 'if (PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION !== getenv("PHP_VERSION")) { exit(1); }'
+          php --ri phalcon | tee evidence/phalcon.txt
+          if [ "$PHP_VERSION" = 8.0 ]; then
+            if [ '${{ matrix.os }}' = ubuntu-22.04 ]; then
+              php -r 'if (phpversion("phalcon") !== "5.10.0") { exit(1); }'
+            fi
+          elif [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            grep -q ' installed$' evidence/phalcon-packages.txt
+          fi
+      - name: Validate Phalcon and real dependencies
+        env:
+          PHALCON_MAJOR: ${{ matrix.phalcon }}
+        run: |
+          php -v
+          php validate-phalcon.php
+      - name: Verify cached extension binaries
+        env:
+          PHALCON_MAJOR: ${{ matrix.phalcon }}
+        run: |
+          extension_dir=$(php -r 'echo ini_get("extension_dir");')
+          manifest="$extension_dir/.phalcon-cache-proof.sha256"
+          modules=("$extension_dir/phalcon.so")
+          if [ "$PHALCON_MAJOR" = 4 ]; then modules+=("$extension_dir/psr.so"); fi
+          mkdir -p evidence
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            sha256sum "${modules[@]}" | sudo tee "$manifest"
+          else
+            test -s "$manifest"
+            grep '/phalcon.so$' "$manifest" | sha256sum -c
+          fi
+          cp "$manifest" evidence/cached-modules.sha256
+          sha256sum "${modules[@]}" > evidence/modules.sha256
+          php --ri phalcon > evidence/phalcon.txt
+          for module in "${modules[@]}"; do
+            test -s "$module"
+            file "$module" | tee -a evidence/binaries.txt
+            readelf -h "$module" >> evidence/binaries.txt
+            ldd "$module" | tee -a evidence/dependencies.txt
+          done
+          if grep -q 'not found' evidence/dependencies.txt; then exit 1; fi
+          printf '%s\n' '${{ steps.extcache.outputs.key }}' > evidence/cache-key.txt
+      - name: Upload binary validation evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: phalcon${{ matrix.phalcon }}-php${{ matrix.php }}-${{ matrix.os }}-attempt${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 3

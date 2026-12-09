@@ -1,0 +1,35 @@
+name: Package candidate semantics
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: develop
+          path: setup-php
+          persist-credentials: false
+      - name: Check actual APT candidate selection
+        env:
+          SOURCE_ROOT: ${{ github.workspace }}/setup-php
+        run: |
+          set -o pipefail
+          sudo --preserve-env=SOURCE_ROOT bash check-package.sh 2>&1 | tee package-candidates.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: package-candidates-${{ matrix.os }}
+          path: package-candidates.txt
+          retention-days: 3
