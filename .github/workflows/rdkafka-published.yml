@@ -1,0 +1,55 @@
+name: Published rdkafka OpenSSL compatibility
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  published:
+    name: PHP ${{ matrix.php }} ${{ matrix.ts }} / rdkafka ${{ matrix.rdkafka }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.0', '8.1', '8.2', '8.3', '8.4']
+        ts: [nts, ts]
+        rdkafka: ['6.0.5', '7.0.0alpha1']
+        exclude:
+          - php: '8.0'
+            rdkafka: '7.0.0alpha1'
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Start with a clean PHP installation
+        shell: pwsh
+        run: |
+          if (Test-Path 'C:\tools\php') {
+            Move-Item -LiteralPath 'C:\tools\php' -Destination (Join-Path $env:RUNNER_TEMP 'preinstalled-php')
+          }
+
+      - name: Install PHP with setup-php
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: openssl
+          coverage: none
+          tools: none
+        env:
+          phpts: ${{ matrix.ts }}
+          update: 'true'
+
+      - name: Install and test the published extension
+        shell: pwsh
+        run: ./scripts/test-published.ps1 -PhpVersion '${{ matrix.php }}' -ThreadSafety '${{ matrix.ts }}' -ExtensionVersion '${{ matrix.rdkafka }}'
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rdkafka-${{ matrix.rdkafka }}-php-${{ matrix.php }}-${{ matrix.ts }}-x64
+          path: evidence/
+          if-no-files-found: error
