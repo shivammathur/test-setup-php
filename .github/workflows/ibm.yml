@@ -1,0 +1,65 @@
+name: IBM driver download diagnostics
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  ibm:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, php: '8.6', sample: 1}
+          - {os: ubuntu-22.04, php: '8.6', sample: 2}
+          - {os: ubuntu-22.04, php: '8.6', sample: 3}
+          - {os: ubuntu-26.04, php: '8.6', sample: 1}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: shivammathur/setup-php
+          ref: 730d6cd236d64e2b8b509f03eb236d76dd7d3464
+          path: setup-php
+          persist-credentials: false
+      - name: Expose IBM download output
+        run: |
+          python3 expose-ibm-logs.py
+          git -C setup-php diff
+      - name: Install PHP and IBM extensions
+        uses: ./setup-php
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_ibm, ibm_db2
+      - name: Validate IBM extensions and driver
+        run: |
+          php --ri pdo_ibm
+          php --ri ibm_db2
+          php -r 'foreach (["pdo_ibm", "ibm_db2"] as $extension) { if (!extension_loaded($extension)) { throw new Exception("$extension not loaded"); } }'
+          for library in /opt/ibm/clidriver/lib/libdb2.so.1 "$(php-config --extension-dir)/pdo_ibm.so" "$(php-config --extension-dir)/ibm_db2.so"; do
+            test -s "$library"
+            file "$library"
+            ldd "$library"
+            sha256sum "$library"
+          done
+      - name: Collect driver evidence
+        if: always()
+        run: |
+          mkdir -p evidence
+          for archive in /tmp/linuxx64_odbc_cli.tar.gz; do
+            if [ -f "$archive" ]; then file "$archive"; sha256sum "$archive"; tar -tzf "$archive" > evidence/archive-files.txt; fi
+          done
+          if [ -d /opt/ibm ]; then
+            find /opt/ibm -type f -printf '%s %p\n' > evidence/driver-files.txt
+            find /opt/ibm -name 'libdb2.so*' -exec sha256sum '{}' + > evidence/driver-sha256.txt
+          fi
+          getent ahosts public.dhe.ibm.com > evidence/dns.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ibm-${{ matrix.os }}-php${{ matrix.php }}-${{ matrix.sample }}
+          path: evidence/
+          retention-days: 3
