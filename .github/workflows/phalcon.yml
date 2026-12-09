@@ -1,0 +1,47 @@
+name: Ubuntu 22.04 Phalcon installer diagnostics
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cache: [enabled, disabled]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: 730d6cd236d64e2b8b509f03eb236d76dd7d3464
+          path: setup-php
+          persist-credentials: false
+      - name: Expose Phalcon installation output
+        run: |
+          python3 expose-phalcon-logs.py
+          git -C setup-php diff --stat
+      - uses: shivammathur/cache-extensions@develop
+        if: matrix.cache == 'enabled'
+        with:
+          php-version: '8.0'
+          extensions: phalcon5
+          key: phalcon-jammy-diagnostics-20261209
+      - uses: ./setup-php
+        with:
+          php-version: '8.0'
+          extensions: phalcon5
+      - name: Inspect installed packages and extension
+        if: always()
+        run: |
+          apt-cache policy php8.0-phalcon php8.0-phalcon5 php-phalcon5
+          dpkg-query -W 'php*phalcon*' || true
+          dpkg-query -L php8.0-phalcon php8.0-phalcon5 || true
+          php --ri phalcon || true
+          php validate-phalcon.php
+        env:
+          PHALCON_MAJOR: 5
