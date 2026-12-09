@@ -8,7 +8,7 @@ jobs:
       fail-fast: false
       matrix:
         operating-system: [ubuntu-latest, macos-latest]
-        php: [8.0, 8.1, 8.2, 8.3, 8.4]
+        php: [8.0, 8.1, 8.2, 8.3, 8.4, '8.6']
     steps:
       - name: Setup cache environment
         id: extcache
@@ -16,7 +16,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: relay
-          key: cache-v5-2.40.1
+          key: cache-v5-develop-20261209
 
       - name: Cache extensions
         uses: actions/cache@v5.0.3
