@@ -1,0 +1,73 @@
+name: IBM driver fallback and cache
+on: [push]
+permissions:
+  contents: read
+jobs:
+  ibm:
+    name: PHP ${{ matrix.php }} on ${{ matrix.os }} (${{ matrix.mode }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-22.04, windows-latest, macos-latest]
+        php: ['7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+        mode: [normal]
+        include:
+          - {os: ubuntu-22.04, php: '7.3', mode: fallback}
+          - {os: windows-latest, php: '8.1', mode: fallback}
+          - {os: ubuntu-26.04, php: '8.6', mode: fallback}
+          - {os: windows-latest, php: '8.6', mode: fallback}
+          - {os: macos-latest, php: '8.6', mode: fallback}
+    env:
+      IBM_TEST_MARKER: setup-php-ibm-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-${{ matrix.php }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Prepare evidence directory
+        shell: bash
+        run: mkdir -p evidence
+      - name: Setup extension cache
+        id: extcache
+        uses: shivammathur/cache-extensions@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_ibm, ibm_db2
+          key: ibm-fallback-20261210-r2-${{ matrix.mode }}
+      - name: Cache extensions
+        id: cache
+        uses: actions/cache@v5.0.3
+        with:
+          path: ${{ steps.extcache.outputs.dir }}
+          key: ${{ steps.extcache.outputs.key }}
+      - name: Make primary IBM host unavailable on Unix
+        if: matrix.mode == 'fallback' && runner.os != 'Windows'
+        run: sudo --preserve-env=IBM_TEST_MARKER "$(command -v python3)" test-helpers/ibm-hosts.py block
+      - name: Make primary IBM host unavailable on Windows
+        if: matrix.mode == 'fallback' && runner.os == 'Windows'
+        run: python test-helpers/ibm-hosts.py block
+      - name: Setup PHP and IBM extensions
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_ibm, ibm_db2
+        env:
+          fail-fast: true
+      - name: Verify PHP, extensions and driver binaries
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.extcache.outputs.key }}
+          TEST_MODE: ${{ matrix.mode }}
+          TEST_OS: ${{ matrix.os }}
+        run: php test-helpers/ibm-evidence.php '${{ matrix.php }}'
+      - name: Restore IBM host on Unix
+        if: always() && matrix.mode == 'fallback' && runner.os != 'Windows'
+        run: sudo --preserve-env=IBM_TEST_MARKER "$(command -v python3)" test-helpers/ibm-hosts.py unblock
+      - name: Restore IBM host on Windows
+        if: always() && matrix.mode == 'fallback' && runner.os == 'Windows'
+        run: python test-helpers/ibm-hosts.py unblock
+      - name: Save binary and outage evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ibm-${{ matrix.os }}-${{ matrix.php }}-${{ matrix.mode }}-${{ github.run_attempt }}
+          path: evidence
+          if-no-files-found: error
