@@ -1,0 +1,30 @@
+name: IBM official endpoint connectivity
+on: [push]
+permissions:
+  contents: read
+jobs:
+  network:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-26.04]
+        php: ['8.0', '8.6']
+        repeat: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: none
+      - name: Check official IBM endpoints
+        run: |
+          php -v
+          curl --version
+          python3 endpoints.py
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: network-${{ matrix.os }}-${{ matrix.php }}-${{ matrix.repeat }}
+          path: endpoints.json
+          if-no-files-found: error
