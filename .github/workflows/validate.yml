@@ -1,0 +1,518 @@
+{
+  "name": "Validate extension installer fixes",
+  "on": [
+    "push",
+    "workflow_dispatch"
+  ],
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "extensions": {
+      "name": "${{ matrix.extension }} PHP ${{ matrix.php }} ${{ matrix.os }} ${{ matrix.ts }}",
+      "runs-on": "${{ matrix.os }}",
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "os": "ubuntu-22.04",
+              "php": "7.3",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "7.4",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "8.0",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "8.1",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "8.2",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "8.3",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "8.4",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "8.5",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "8.6",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "7.3",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "7.4",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.0",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.1",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.2",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.3",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.4",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.5",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.6",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "7.3",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "7.4",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.0",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.1",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.2",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.3",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.4",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.5",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.6",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "7.3",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "7.4",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "8.0",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "8.1",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "8.2",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "8.3",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "8.4",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "8.5",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "macos-latest",
+              "php": "8.6",
+              "extension": "pdo_ibm, ibm_db2",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04",
+              "php": "8.6",
+              "extension": "geos",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.6",
+              "extension": "geos",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.6",
+              "extension": "geos",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-22.04-arm",
+              "php": "8.6",
+              "extension": "geos",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04-arm",
+              "php": "8.6",
+              "extension": "geos",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04-arm",
+              "php": "8.6",
+              "extension": "geos",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.5",
+              "extension": "geos",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-24.04",
+              "php": "8.6",
+              "extension": "couchbase",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "8.6",
+              "extension": "couchbase",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "7.0",
+              "extension": "cubrid, pdo_cubrid",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "7.1",
+              "extension": "cubrid, pdo_cubrid",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "7.2",
+              "extension": "cubrid, pdo_cubrid",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "7.3",
+              "extension": "cubrid",
+              "ts": "nts"
+            },
+            {
+              "os": "ubuntu-26.04",
+              "php": "7.4",
+              "extension": "cubrid",
+              "ts": "nts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.3",
+              "extension": "msgpack",
+              "ts": "nts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.3",
+              "extension": "msgpack",
+              "ts": "ts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.4",
+              "extension": "msgpack",
+              "ts": "nts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.4",
+              "extension": "msgpack",
+              "ts": "ts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.5",
+              "extension": "msgpack",
+              "ts": "nts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.5",
+              "extension": "msgpack",
+              "ts": "ts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.6",
+              "extension": "msgpack",
+              "ts": "nts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.6",
+              "extension": "msgpack",
+              "ts": "ts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "8.6",
+              "extension": "redis",
+              "ts": "nts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.4",
+              "extension": "imagick",
+              "ts": "nts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "8.6",
+              "extension": "redis",
+              "ts": "ts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "5.4",
+              "extension": "imagick",
+              "ts": "ts"
+            },
+            {
+              "os": "windows-latest",
+              "php": "8.5",
+              "extension": "redis",
+              "ts": "nts"
+            }
+          ]
+        }
+      },
+      "env": {
+        "phpts": "${{ matrix.ts }}",
+        "EXPECTED_EXTENSIONS": "${{ matrix.extension }}"
+      },
+      "steps": [
+        {
+          "name": "Keep patch line endings",
+          "shell": "bash",
+          "run": "git config --global core.autocrlf false"
+        },
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "actions/checkout@v5",
+          "with": {
+            "repository": "shivammathur/setup-php",
+            "ref": "e02e900b18da02ba1e4b93f45815de75de5adbe2",
+            "path": "setup-php"
+          }
+        },
+        {
+          "name": "Apply candidate fixes",
+          "shell": "bash",
+          "run": "git -C setup-php apply ../fixes.patch\ngit -C setup-php diff --check"
+        },
+        {
+          "name": "Setup extension cache",
+          "id": "extcache",
+          "uses": "shivammathur/cache-extensions@v1",
+          "with": {
+            "php-version": "${{ matrix.php }}",
+            "extensions": "${{ matrix.extension }}",
+            "key": "installer-fixes-20261209-${{ matrix.ts }}-${{ hashFiles('fixes.patch') }}"
+          }
+        },
+        {
+          "name": "Cache extensions",
+          "id": "cache",
+          "uses": "actions/cache@v5.0.3",
+          "with": {
+            "path": "${{ steps.extcache.outputs.dir }}",
+            "key": "${{ steps.extcache.outputs.key }}"
+          }
+        },
+        {
+          "name": "Require exact cache hit on second attempt",
+          "if": "github.run_attempt > 1",
+          "shell": "bash",
+          "env": {
+            "CACHE_HIT": "${{ steps.cache.outputs.cache-hit }}"
+          },
+          "run": "test \"$CACHE_HIT\" = true"
+        },
+        {
+          "name": "Setup PHP",
+          "uses": "./setup-php",
+          "with": {
+            "php-version": "${{ matrix.php }}",
+            "extensions": "${{ matrix.extension }}",
+            "tools": "none"
+          }
+        },
+        {
+          "name": "Check extensions and basic operations",
+          "shell": "bash",
+          "run": "php -v\nphp checks/extensions.php"
+        }
+      ]
+    },
+    "blackfire": {
+      "name": "Blackfire PHP ${{ matrix.php }}",
+      "runs-on": "windows-latest",
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "php": [
+            "5.5",
+            "8.6"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "name": "Keep patch line endings",
+          "shell": "bash",
+          "run": "git config --global core.autocrlf false"
+        },
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "actions/checkout@v5",
+          "with": {
+            "repository": "shivammathur/setup-php",
+            "ref": "e02e900b18da02ba1e4b93f45815de75de5adbe2",
+            "path": "setup-php"
+          }
+        },
+        {
+          "name": "Apply candidate fixes",
+          "shell": "bash",
+          "run": "git -C setup-php apply ../fixes.patch\ngit -C setup-php diff --check"
+        },
+        {
+          "uses": "./setup-php",
+          "with": {
+            "php-version": "${{ matrix.php }}",
+            "tools": "blackfire"
+          }
+        },
+        {
+          "name": "Run Blackfire CLI",
+          "shell": "bash",
+          "run": "php -v\nblackfire version"
+        }
+      ]
+    }
+  }
+}

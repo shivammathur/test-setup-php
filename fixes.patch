@@ -1,0 +1,131 @@
+diff --git a/src/scripts/extensions/add_extensions.ps1 b/src/scripts/extensions/add_extensions.ps1
+index 60cec0fe..4533c1a2 100644
+--- a/src/scripts/extensions/add_extensions.ps1
++++ b/src/scripts/extensions/add_extensions.ps1
+@@ -110,6 +110,11 @@ Function Add-Extension {
+   try {
+     $deps_dir = "$ext_dir\$extension-vc$($installed.VCVersion)-$arch"
+     New-Item $deps_dir -Type Directory -Force > $null 2>&1
++    if ($extension -eq 'imagick' -and $version -eq '5.4') {
++      $vcList = Get-VcList -Export All | Where-Object { $_.Release -eq '2008' -and $_.Architecture -eq $arch }
++      $vcList | Save-VcRedist -Path "$env:RUNNER_TEMP\imagick-vc2008" > $null
++      $vcList | Install-VcRedist -Path "$env:RUNNER_TEMP\imagick-vc2008" > $null
++    }
+     $cached = $extension_version -ne '' -and (Test-Path "$ext_dir\$extension-$extension_version")
+     $extension_info = $null
+     if(-not $cached) {
+@@ -170,6 +175,12 @@ Function Add-Extension {
+         if ($version -match '8.[1-4]' -and $stability -eq 'stable') {
+           $minimumStability = 'snapshot'
+         }
++        if ($extension -eq 'redis' -and $version -eq '8.6' -and -not $PSBoundParameters.ContainsKey('stability')) {
++          $minimumStability = 'beta'
++        }
++        if ($extension -eq 'msgpack' -and $version -match '^5\.[3-6]$' -and -not $PSBoundParameters.ContainsKey('stability')) {
++          $minimumStability = 'beta'
++        }
+         $maximumStability = if ($extension_version -eq '') { 'stable' } else { $stability }
+ 
+         $params = @{ Extension = $extension; MinimumStability = $minimumStability; MaximumStability = $maximumStability; Path = $php_dir; AdditionalFilesPath = $deps_dir; NoDependencies = $true }
+diff --git a/src/scripts/extensions/cubrid.sh b/src/scripts/extensions/cubrid.sh
+index 82aa0be4..9a76c242 100644
+--- a/src/scripts/extensions/cubrid.sh
++++ b/src/scripts/extensions/cubrid.sh
+@@ -19,6 +19,7 @@ set_cubrid_repo() {
+ set_cubrid_branch() {
+   case "${version:?}" in
+     5.[3-6]) cubrid_branch="RB-9.3.0";;
++    7.*) cubrid_branch="v11.2.0.0002";;
+     *) cubrid_branch="develop";;
+   esac
+ }
+diff --git a/src/scripts/extensions/ibm.sh b/src/scripts/extensions/ibm.sh
+index 30248712..5a4dad73 100644
+--- a/src/scripts/extensions/ibm.sh
++++ b/src/scripts/extensions/ibm.sh
+@@ -46,24 +46,26 @@ add_ibm_libxml2_link() {
+ 
+ # Function to install IBM Db2 CLI driver.
+ add_cli_driver() {
+-  local os arch archive url tmp libs
+-  if [ -d "$ibm_cli" ]; then
++  local os arch archive url tmp libs library=libdb2.so.1
++  os=$(uname -s)
++  [ "$os" = "Darwin" ] && library=libdb2.dylib
++  if [ -s "$ibm_cli/lib/$library" ]; then
+     return 0
+   fi
+-  os=$(uname -s)
+   arch=$(uname -m)
+   archive=$(get_cli_archive "$os" "$arch") || return 1
+   url="https://public.dhe.ibm.com/ibmdl/export/pub/software/data/db2/drivers/odbc_cli/$archive"
+   tmp=/tmp/$archive
+-  get -q -n "$tmp" "$url"
+-  sudo mkdir -p "$ibm_home"
+-  sudo tar -xzf "$tmp" -C "$ibm_home"
++  get -q -n "$tmp" "$url" || return 1
++  sudo mkdir -p "$ibm_home" || return 1
++  sudo tar -xzf "$tmp" -C "$ibm_home" || return 1
+   sudo rm -f "$tmp"
+   if [ ! -d "$ibm_cli" ]; then
+     local extracted
+     extracted=$(find "$ibm_home" -maxdepth 1 -type d -name 'clidriver*' | head -n 1)
+     [ -n "$extracted" ] && sudo mv "$extracted" "$ibm_cli"
+   fi
++  [ -s "$ibm_cli/lib/$library" ] || return 1
+   if [ "$os" = "Linux" ]; then
+     echo "$ibm_cli/lib" | sudo tee /etc/ld.so.conf.d/ibm_db2.conf >/dev/null
+     sudo ldconfig
+@@ -77,11 +79,11 @@ add_cli_driver() {
+ 
+ # Function to install ibm_db2 and pdo_ibm.
+ add_ibm_helper() {
++  export IBM_DB_HOME="$ibm_cli"
++  export LD_LIBRARY_PATH="$IBM_DB_HOME/lib"
++  add_env DYLD_LIBRARY_PATH "$IBM_DB_HOME/lib"
+   if ! shared_extension "$ext"; then
+     status='Installed and enabled'
+-    export IBM_DB_HOME="$ibm_cli"
+-    export LD_LIBRARY_PATH="$IBM_DB_HOME/lib"
+-    add_env DYLD_LIBRARY_PATH "$IBM_DB_HOME/lib"
+     local configure_flag
+     if [ "$ext" = 'ibm_db2' ]; then
+       configure_flag="--with-IBM_DB2=$IBM_DB_HOME"
+diff --git a/src/scripts/extensions/patches/couchbase.sh b/src/scripts/extensions/patches/couchbase.sh
+index 8629d8fc..f9d2ab19 100644
+--- a/src/scripts/extensions/patches/couchbase.sh
++++ b/src/scripts/extensions/patches/couchbase.sh
+@@ -9,4 +9,8 @@ patch_couchbase() {
+     sed -i.bak '/^#include <utility>/i#include <algorithm>' "$query_index_manager"
+   fi
+   rm -f "$operation_queue.bak" "$query_index_manager.bak"
++  if [ -f src/php_couchbase.cxx ] && [[ $(printf '%s\n%s\n' "${version:?}" "8.6" | sort -V | head -n1) == "8.6" ]]; then
++    sed -i.bak 's/zend_parse_parameters_none_throw/zend_parse_parameters_none/g' src/php_couchbase.cxx
++    rm -f src/php_couchbase.cxx.bak
++  fi
+ }
+diff --git a/src/scripts/extensions/patches/geos.sh b/src/scripts/extensions/patches/geos.sh
+index 48a5ee17..a710f533 100644
+--- a/src/scripts/extensions/patches/geos.sh
++++ b/src/scripts/extensions/patches/geos.sh
+@@ -6,4 +6,7 @@ patch_geos() {
+   get -q -n /tmp/toString.patch https://src.fedoraproject.org/rpms/php-geos/raw/2021845a362752948dd0338920f0a0e6b1031b4d/f/0006-fix-__toString-with-8.2.patch
+   patch -p1 < /tmp/php8.patch 2>/dev/null || true
+   patch -p1 < /tmp/toString.patch 2>/dev/null || true
++  if [[ $(printf '%s\n%s\n' "${version:?}" "8.6" | sort -V | head -n1) == "8.6" ]]; then
++    sed -i~ -e 's/XtOffsetOf/offsetof/g; s/zval_dtor(/zval_ptr_dtor_nogc(/g' geos.c
++  fi
+ }
+diff --git a/src/scripts/tools/blackfire.ps1 b/src/scripts/tools/blackfire.ps1
+index 286bf111..2fe6a91f 100644
+--- a/src/scripts/tools/blackfire.ps1
++++ b/src/scripts/tools/blackfire.ps1
+@@ -1,7 +1,7 @@
+ # Function to add blackfire cli.
+ Function Add-Blackfire() {
+   $arch_name ='amd64'
+-  if(-not([Environment]::Is64BitOperatingSystem) -or $version -lt '7.0') {
++  if(-not([Environment]::Is64BitOperatingSystem)) {
+     $arch_name = '386'
+   }
+   $cli_version = (Invoke-RestMethod https://blackfire.io/api/v1/releases).cli
