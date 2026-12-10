@@ -26,6 +26,10 @@ if ($result['loaded']) {
 }
 $result['ok'] = $result['loaded'] && count($result['checks']) === 5;
 foreach ($result['checks'] as $check) $result['ok'] = $result['ok'] && $check['ok'];
+if (getenv('EXPECTED_IMAGICK')) {
+    $result['expected_imagick'] = getenv('EXPECTED_IMAGICK');
+    $result['ok'] = $result['ok'] && $result['imagick'] === $result['expected_imagick'];
+}
 $json = json_encode($result);
 file_put_contents($dir . '/report.json', $json);
 echo $json, PHP_EOL;
