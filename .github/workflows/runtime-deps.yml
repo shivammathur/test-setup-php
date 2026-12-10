@@ -1,0 +1,73 @@
+name: Extension runtime dependencies
+on: push
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUNNER: e2e
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/cache-extensions
+          ref: 5ae05e54358f9c1a0cf438a51afc9091cbf43684
+      - name: Cache extension dependencies before installing PHP
+        uses: ./
+        with:
+          php-version: '8.4'
+          extensions: xdebug, xml, memcached
+          key: runtime-deps-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check Linux package selection
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          source src/scripts/linux.sh
+          source /etc/os-release
+          script_dir="$PWD/src/scripts"
+          version=8.4
+          runner=self-hosted
+          php_xml=$(get_dependencies php8.4-xml lib)
+          test -n "$php_xml"
+          extension_only=$(get_dependencies php8.4-memcached lib | tr ' ' '\n' | awk '/^libmemcached/ {print; exit}')
+          test -n "$extension_only"
+          selected=$(filter_libraries "$php_xml $extension_only libxml2-extra")
+          echo "PHP XML dependencies: $php_xml"
+          echo "Selected libraries: $selected"
+          test "$selected" = "$extension_only libxml2-extra "
+          dpkg-query -W -f='${Status}\n' "$extension_only" | grep -Fx 'install ok installed'
+      - name: Inspect macOS dependency archives and binaries
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          deps=$(cat "$RUNNER_TEMP/deps-dir")
+          ext=$(cat "$RUNNER_TEMP/dir")
+          find "$deps" -type f
+          test ! -d "$deps/xdebug"
+          test -s "$deps/memcached/libmemcached.tar.zst"
+          zstd -dc "$deps/memcached/libmemcached.tar.zst" | tar -tf - > "$RUNNER_TEMP/libmemcached-files"
+          grep -Eq '^libmemcached/.*/lib/libmemcached[^/]*\.dylib$' "$RUNNER_TEMP/libmemcached-files"
+          arch=intel
+          if [[ $(uname -m) == arm64 ]]; then arch=arm; fi
+          HOMEBREW_NO_ENV_HINTS=1 brew deps --arch="$arch" --full-name --formula shivammathur/php/php@8.4 > "$RUNNER_TEMP/php-deps"
+          test -s "$RUNNER_TEMP/php-deps"
+          for archive in "$deps"/memcached/*.tar.zst; do
+            name=${archive##*/}
+            if grep -Fxq "${name%.tar.zst}" "$RUNNER_TEMP/php-deps"; then echo "Archived PHP dependency $name"; exit 1; fi
+          done
+          for name in igbinary msgpack; do
+            test -s "$ext/$name.so"
+            file "$ext/$name.so"
+          done
+      - name: Install PHP with the requested extensions
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: xdebug, xml, memcached
+          coverage: xdebug
+      - name: Load the extensions together
+        run: php -r 'foreach (["xdebug","xml","memcached","igbinary","msgpack"] as $e) { if (!extension_loaded($e)) exit(1); echo "$e ", phpversion($e), PHP_EOL; } new Memcached();'
