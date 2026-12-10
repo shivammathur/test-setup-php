@@ -1,0 +1,117 @@
+name: Windows Imagick integration matrix
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: PHP ${{ matrix.php }} ${{ matrix.ts }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022]
+        php: ['5.3', '5.4', '5.5', '5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+        ts: [nts, ts]
+        include:
+          - {os: windows-2025, php: '5.3', ts: nts}
+          - {os: windows-2025, php: '5.3', ts: ts}
+          - {os: windows-2025, php: '5.4', ts: nts}
+          - {os: windows-2025, php: '5.4', ts: ts}
+          - {os: windows-2025, php: '5.5', ts: nts}
+          - {os: windows-2025, php: '5.5', ts: ts}
+          - {os: windows-2025, php: '5.6', ts: nts}
+          - {os: windows-2025, php: '5.6', ts: ts}
+          - {os: windows-2025, php: '7.0', ts: nts}
+          - {os: windows-2025, php: '7.0', ts: ts}
+          - {os: windows-2025, php: '7.1', ts: nts}
+          - {os: windows-2025, php: '7.1', ts: ts}
+    env:
+      PHPTS: ${{ matrix.ts }}
+      php-version: ${{ matrix.php }}
+      extensions: imagick
+      tools: none
+      coverage: none
+      fail-fast: 'true'
+      GITHUB_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: da50440a1833c0773b2e7848a3f1494bee970aa1
+          path: setup-php
+          persist-credentials: false
+      - name: Setup default Imagick
+        run: node setup-php/dist/index.js
+      - name: Verify default images
+        run: php probe.php default
+      - name: Select pinned Imagick
+        if: startsWith(matrix.php, '5.') || matrix.php == '7.0'
+        id: pin
+        run: |
+          $pin = if ($env:PHP_VERSION -eq '5.3') { '3.3.0' } else { '3.4.1' }
+          "extension=imagick-$pin" >> $env:GITHUB_OUTPUT
+          "EXPECTED_IMAGICK=$pin" >> $env:GITHUB_ENV
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+      - name: Setup pinned Imagick
+        if: steps.pin.outputs.extension != ''
+        run: node setup-php/dist/index.js
+        env:
+          extensions: ${{ steps.pin.outputs.extension }}
+      - name: Verify pinned images and version
+        if: steps.pin.outputs.extension != ''
+        run: php probe.php pinned
+      - name: Reinstall pinned Imagick from cache
+        if: steps.pin.outputs.extension != ''
+        run: node setup-php/dist/index.js
+        env:
+          extensions: ${{ steps.pin.outputs.extension }}
+      - name: Verify cached images and version
+        if: steps.pin.outputs.extension != ''
+        run: php probe.php cached
+      - name: Setup stable Imagick after pin
+        if: steps.pin.outputs.extension != ''
+        run: node setup-php/dist/index.js
+        env:
+          extensions: imagick-stable
+      - name: Verify stable images
+        if: steps.pin.outputs.extension != ''
+        run: php probe.php stable
+        env:
+          EXPECTED_IMAGICK: ''
+      - name: Reject unavailable pin and preserve installed version
+        if: steps.pin.outputs.extension != ''
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $before = php -r 'echo phpversion("imagick");'
+          node setup-php/dist/index.js *> results/rejected-pin.log
+          if ($LASTEXITCODE -eq 0) { throw 'Unavailable pin unexpectedly succeeded' }
+          $after = php -r 'echo phpversion("imagick");'
+          if ($LASTEXITCODE -ne 0 -or $after -ne $before) { throw 'Previous Imagick version was not restored' }
+          exit 0
+        env:
+          extensions: imagick-0.0.0
+      - name: Verify images after rejected pin
+        if: steps.pin.outputs.extension != ''
+        run: php probe.php rollback
+        env:
+          EXPECTED_IMAGICK: ''
+      - name: Collect DLL inventory
+        if: always()
+        run: |
+          New-Item results -ItemType Directory -Force | Out-Null
+          php --ri imagick *> results/imagick-info.txt
+          Get-ChildItem C:/tools/php -Filter *.dll -Recurse | Select-Object Name, Length, @{n='Version'; e={$_.VersionInfo.FileVersion}} | ConvertTo-Json -Depth 5 | Set-Content results/dlls.json
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: imagick-${{ matrix.php }}-${{ matrix.ts }}-${{ matrix.os }}
+          path: results
+          if-no-files-found: error
