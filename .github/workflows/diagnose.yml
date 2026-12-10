@@ -1,0 +1,81 @@
+name: Diagnose legacy Imagick package replacements
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['5.3', '5.4', '5.5', '5.6', '7.0']
+        initial: [default, pinned]
+    env:
+      PHPTS: nts
+      php-version: ${{ matrix.php }}
+      tools: none
+      coverage: none
+      fail-fast: 'true'
+      GITHUB_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: fac9c384999382761ae35a0739f60615b2ebea81
+          path: setup-php
+          persist-credentials: false
+      - name: Enable installer diagnostics
+        id: pin
+        env:
+          PHP_VERSION: ${{ matrix.php }}
+          INITIAL: ${{ matrix.initial }}
+        run: |
+          $pin = switch ($env:PHP_VERSION) { '5.3' { '3.3.0' }; '5.4' { '3.4.2' }; '5.5' { '3.3.0' }; '5.6' { '3.3.0' }; default { '3.4.0' } }
+          "extension=imagick-$pin" >> $env:GITHUB_OUTPUT
+          $initial = if ($env:INITIAL -eq 'pinned') { "imagick-$pin" } else { 'imagick' }
+          "initial=$initial" >> $env:GITHUB_OUTPUT
+          foreach ($file in @('setup-php/src/scripts/extensions/imagick.ps1', 'setup-php/src/scripts/extensions/add_extensions.ps1')) {
+            $source = Get-Content $file -Raw
+            $source = $source -replace '(?m)^  } catch \{\r?\n', ('  } catch {' + "`n" + '    Write-Warning ($_ | Out-String)' + "`n" + '    Write-Warning $_.ScriptStackTrace' + "`n")
+            Set-Content $file $source
+          }
+      - name: Initial setup
+        continue-on-error: true
+        run: node setup-php/dist/index.js
+        env:
+          extensions: ${{ steps.pin.outputs.initial }}
+      - name: Probe initial installation
+        continue-on-error: true
+        run: |
+          php probe.php initial
+          $code = $LASTEXITCODE
+          $code | Set-Content results/initial/exit-code.txt
+          exit $code
+      - name: Pinned setup
+        continue-on-error: true
+        run: node setup-php/dist/index.js
+        env:
+          extensions: ${{ steps.pin.outputs.extension }}
+      - name: Probe pinned installation
+        continue-on-error: true
+        run: |
+          php probe.php pinned
+          $code = $LASTEXITCODE
+          $code | Set-Content results/pinned/exit-code.txt
+          exit $code
+      - name: Inventory DLLs and links
+        if: always()
+        run: |
+          Get-ChildItem C:/tools/php -Filter *.dll -Recurse | Select-Object FullName,LinkType,Target,Length | ConvertTo-Json -Depth 5 | Set-Content results/dlls.json
+          Copy-Item setup-php/src/scripts/run.ps1 results/generated-script.ps1
+          Copy-Item C:/tools/php/php.ini results/php.ini
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnose-${{ matrix.php }}-${{ matrix.initial }}
+          path: results
