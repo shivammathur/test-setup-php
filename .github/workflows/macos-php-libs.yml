@@ -1,0 +1,50 @@
+name: macOS PHP formula dependencies
+on: push
+permissions:
+  contents: read
+env:
+  CACHE_EXTENSIONS_REF: be2c68897b2854db43d2f36b7cbe40d84c2fb8c1
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/cache-extensions
+          ref: ${{ env.CACHE_EXTENSIONS_REF }}
+      - uses: ./
+        with:
+          php-version: '8.4'
+          extensions: xdebug, memcached, zstd
+          key: formula-libs-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Inspect dependency binaries and archives
+        shell: bash
+        run: |
+          deps=$(cat "$RUNNER_TEMP/deps-dir")
+          ext=$(cat "$RUNNER_TEMP/dir")
+          test ! -d "$deps/xdebug"
+          test ! -e "$deps/zstd/zstd.tar.zst"
+          test -s "$deps/memcached/libmemcached.tar.zst"
+          zstd -dc "$deps/memcached/libmemcached.tar.zst" | tar -tf - > "$RUNNER_TEMP/libmemcached-files"
+          grep -Eq '^libmemcached/.*/lib/libmemcached[^/]*\.dylib$' "$RUNNER_TEMP/libmemcached-files"
+          for so in igbinary msgpack; do
+            test -s "$ext/$so.so"
+            file "$ext/$so.so"
+          done
+          for archive in "$deps"/memcached/*.tar.zst; do
+            name=${archive##*/}
+            name=${name%.tar.zst}
+            echo "$name"
+            awk -v name="$name" '$1 == name && (NF == 1 || $0 ~ / 8\.4( |$)/) {exit 1}' src/lists/darwin-php-libs
+          done
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: xdebug, memcached, zstd
+          coverage: xdebug
+      - name: Load the cached extensions
+        run: php -r 'foreach (["xdebug", "zstd", "memcached", "igbinary", "msgpack"] as $e) { if (!extension_loaded($e)) exit(1); echo "$e ", phpversion($e), PHP_EOL; } new Memcached();'
