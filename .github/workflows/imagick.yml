@@ -1,5 +1,6 @@
 name: Windows Imagick integration matrix
 on:
+  push:
   workflow_dispatch:
 permissions:
   contents: read
@@ -53,7 +54,7 @@ jobs:
         if: startsWith(matrix.php, '5.') || matrix.php == '7.0'
         id: pin
         run: |
-          $pin = switch ($env:PHP_VERSION) { '5.3' { '3.3.0' }; '5.4' { '3.4.2' }; '5.5' { '3.3.0' }; '5.6' { '3.3.0' }; default { '3.4.0' } }
+          $pin = if ($env:PHP_VERSION -eq '5.3') { '3.3.0' } else { '3.4.1' }
           "extension=imagick-$pin" >> $env:GITHUB_OUTPUT
           "EXPECTED_IMAGICK=$pin" >> $env:GITHUB_ENV
         env:
@@ -89,7 +90,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           $before = php -r 'echo phpversion("imagick");'
-          node setup-php/dist/index.js
+          node setup-php/dist/index.js *> results/rejected-pin.log
           if ($LASTEXITCODE -eq 0) { throw 'Unavailable pin unexpectedly succeeded' }
           $after = php -r 'echo phpversion("imagick");'
           if ($LASTEXITCODE -ne 0 -or $after -ne $before) { throw 'Previous Imagick version was not restored' }
