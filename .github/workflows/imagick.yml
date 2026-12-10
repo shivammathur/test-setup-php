@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shivammathur/setup-php
-          ref: 529704e2dd7d32d632449a8b7c3994c2fe89482f
+          ref: bfad712a82a8d14bba320764e23117cbcc65e9cc
           path: setup-php
           persist-credentials: false
       - name: Setup default Imagick
@@ -54,7 +54,7 @@ jobs:
         if: startsWith(matrix.php, '5.') || matrix.php == '7.0'
         id: pin
         run: |
-          $pin = switch ($env:PHP_VERSION) { '5.3' { '3.3.0' }; '5.4' { '3.4.2' }; default { '3.4.3' } }
+          $pin = switch ($env:PHP_VERSION) { '5.3' { '3.3.0' }; '5.4' { '3.4.2' }; '5.5' { '3.3.0' }; '5.6' { '3.3.0' }; default { '3.4.0' } }
           "extension=imagick-$pin" >> $env:GITHUB_OUTPUT
           "EXPECTED_IMAGICK=$pin" >> $env:GITHUB_ENV
         env:
