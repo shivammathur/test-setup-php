@@ -41,7 +41,10 @@ jobs:
           "initial=$initial" >> $env:GITHUB_OUTPUT
           foreach ($file in @('setup-php/src/scripts/extensions/imagick.ps1', 'setup-php/src/scripts/extensions/add_extensions.ps1')) {
             $source = Get-Content $file -Raw
-            $source = $source -replace '(?m)^  } catch \{\r?\n', ('  } catch {' + "`n" + '    Write-Warning ($_ | Out-String)' + "`n" + '    Write-Warning $_.ScriptStackTrace' + "`n")
+            $source = $source -replace '(?m)^  } catch \{\r?\n', { '  } catch {' + "`n" + '    Write-Warning ($_ | Out-String)' + "`n" + '    Write-Warning $_.ScriptStackTrace' + "`n" }
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$parseErrors) > $null
+            if ($parseErrors) { throw ($parseErrors | Out-String) }
             Set-Content $file $source
           }
       - name: Initial setup
