@@ -33,7 +33,7 @@ jobs:
       extensions: imagick
       tools: none
       coverage: none
-      fail_fast: 'true'
+      fail-fast: 'true'
       GITHUB_TOKEN: ${{ github.token }}
     defaults:
       run:
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: shivammathur/setup-php
-          ref: bfad712a82a8d14bba320764e23117cbcc65e9cc
+          ref: fac9c384999382761ae35a0739f60615b2ebea81
           path: setup-php
           persist-credentials: false
       - name: Setup default Imagick
@@ -83,6 +83,23 @@ jobs:
       - name: Verify stable images
         if: steps.pin.outputs.extension != ''
         run: php probe.php stable
+        env:
+          EXPECTED_IMAGICK: ''
+      - name: Reject unavailable pin and preserve installed version
+        if: steps.pin.outputs.extension != ''
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $before = php -r 'echo phpversion("imagick");'
+          node setup-php/dist/index.js
+          if ($LASTEXITCODE -eq 0) { throw 'Unavailable pin unexpectedly succeeded' }
+          $after = php -r 'echo phpversion("imagick");'
+          if ($LASTEXITCODE -ne 0 -or $after -ne $before) { throw 'Previous Imagick version was not restored' }
+          exit 0
+        env:
+          extensions: imagick-0.0.0
+      - name: Verify images after rejected pin
+        if: steps.pin.outputs.extension != ''
+        run: php probe.php rollback
         env:
           EXPECTED_IMAGICK: ''
       - name: Collect DLL inventory
