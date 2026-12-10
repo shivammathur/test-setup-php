@@ -1,0 +1,59 @@
+name: curl 8.24.0 native artifact QA
+on:
+  push:
+    branches: [curl-8.24.0]
+    paths: [native-matrix.json, .github/workflows/native-qa.yml, scripts/check-network.py, scripts/check-smb.py, scripts/run-native-qa.ps1]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: matrix
+        run: echo "matrix=$(jq -c . native-matrix.json)" >> "$GITHUB_OUTPUT"
+  test:
+    needs: matrix
+    name: curl PHP ${{ matrix.php }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/winlib-builder
+          ref: 7aae7c6e333e68e745a71ac63d41036e02f1e5e6
+          path: winlib-builder
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - run: python -m pip install impacket==0.13.1 h2==4.3.0 brotli==1.2.0 zstandard==0.25.0 paramiko==4.0.0
+      - uses: actions/download-artifact@v4
+        with:
+          repository: shivammathur/winlib-builder
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ matrix.run }}
+          name: ${{ matrix.tag }}-${{ matrix.vs }}-${{ matrix.arch }}
+          path: candidate
+      - name: Fetch runtime dependencies
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./winlib-builder/scripts/fetch-deps.ps1 -lib curl -version '${{ matrix.php }}' -vs '${{ matrix.vs }}' -arch '${{ matrix.arch }}' -stability staging
+      - name: Validate candidate
+        shell: pwsh
+        run: ./scripts/run-native-qa.ps1 -Arch '${{ matrix.arch }}' -Run '${{ matrix.run }}' -Tag '${{ matrix.tag }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-${{ matrix.php }}-${{ matrix.arch }}
+          path: reports
+          if-no-files-found: error
