@@ -1,0 +1,75 @@
+name: Windows Imagick dependency matrix
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: PHP ${{ matrix.php }} ${{ matrix.ts }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['5.3', '5.4', '5.5', '5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+        ts: [nts, ts]
+    env:
+      PHPTS: ${{ matrix.ts }}
+      php-version: ${{ matrix.php }}
+      extensions: imagick
+      tools: none
+      coverage: none
+      fail_fast: 'false'
+      GITHUB_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/setup-php
+          ref: cc1e8290f5c3278ccc2720cf305f963e638688a7
+          path: setup-php
+          persist-credentials: false
+      - name: Disable existing PHP 5.4 workaround
+        run: |
+          $file = 'setup-php/src/scripts/extensions/add_extensions.ps1'
+          $source = Get-Content $file -Raw
+          $condition = "if (`$extension -eq 'imagick' -and `$version -eq '5.4')"
+          if (-not $source.Contains($condition)) { throw 'Expected workaround missing' }
+          $source.Replace($condition, 'if ($false)') | Set-Content $file
+      - name: Baseline setup
+        run: node setup-php/dist/index.js
+      - name: Probe baseline
+        run: |
+          php probe.php baseline
+          exit 0
+      - name: Install legacy runtime
+        run: ./repair.ps1 runtime
+      - name: Retry setup with runtime
+        run: node setup-php/dist/index.js
+      - name: Probe after runtime
+        run: |
+          php probe.php after-runtime
+          exit 0
+      - name: Install matching missing coders
+        run: ./repair.ps1 coders
+      - name: Probe after coders
+        if: always()
+        run: |
+          php probe.php after-coders
+          exit 0
+      - name: Collect DLL inventory
+        if: always()
+        run: |
+          New-Item results -ItemType Directory -Force | Out-Null
+          php --ri imagick *> results/imagick-info.txt
+          Get-ChildItem C:/tools/php -Filter *.dll -Recurse | Select-Object Name, Length, @{n='Version'; e={$_.VersionInfo.FileVersion}} | ConvertTo-Json -Depth 5 | Set-Content results/dlls.json
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: imagick-${{ matrix.php }}-${{ matrix.ts }}
+          path: results
+          if-no-files-found: error
