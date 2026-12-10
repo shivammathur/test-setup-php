@@ -1,0 +1,60 @@
+name: Common macOS PHP libraries
+on: push
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/cache-extensions
+          ref: cb2df502df4599994a023b39d076065460f6b007
+          path: action
+      - name: Check direct, transitive and restored library selection
+        working-directory: action
+        run: /bin/bash ../check-libraries.sh
+      - name: Prepare extension cache
+        uses: ./action
+        with:
+          php-version: '8.4'
+          extensions: xdebug, memcached
+          key: common-php-libs-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Inspect cached libraries and PHP modules
+        shell: bash
+        run: |
+          deps=$(cat "$RUNNER_TEMP/deps-dir")
+          ext=$(cat "$RUNNER_TEMP/dir")
+          test ! -d "$deps/xdebug"
+          for so in igbinary msgpack; do
+            test -s "$ext/$so.so"
+            file "$ext/$so.so"
+          done
+          test -s "$deps/memcached/libmemcached.tar.zst"
+          zstd -dc "$deps/memcached/libmemcached.tar.zst" | tar -tf - > "$RUNNER_TEMP/libmemcached-files"
+          grep -E '^libmemcached/.*/lib/libmemcached[^/]*\.dylib$' "$RUNNER_TEMP/libmemcached-files"
+          tr ' ' '\n' < action/src/lists/darwin-php-libs > "$RUNNER_TEMP/php-libs"
+          for archive in "$deps"/memcached/*.tar.zst; do
+            name=${archive##*/}
+            echo "$name"
+            if grep -Fxq "${name%.tar.zst}" "$RUNNER_TEMP/php-libs"; then exit 1; fi
+          done
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: xdebug, memcached
+          coverage: xdebug
+      - name: Load the PHP modules
+        shell: php {0}
+        run: |
+          <?php
+          foreach (['xdebug', 'igbinary', 'msgpack', 'memcached'] as $ext) {
+              if (!extension_loaded($ext)) exit(1);
+              echo $ext, ' ', phpversion($ext), PHP_EOL;
+          }
+          new Memcached();
