@@ -164,7 +164,7 @@ jobs:
         timeout-minutes: 30
         with:
           php-version: ${{ matrix.php-versions }}
-          tools: behat:3.20, infection:0.20.x, churn:1.5, flex:v2, phan:4.0, php-cs-fixer:3.4, phpcs:3.5.x, phpcbf:3.5, phpcpd:v6.x, phpDocumentor:3.1, phpspec:7.2, phpstan:0.12, phpmd:2.9, cs2pr:1.4, phpunit:9.5, phpunit-bridge:5, phpunit-polyfills:1.0, psalm:4.4, phing:2.x, phinx:0.12, phive:0.14, deployer:v6, composer:2.9.x, symfony-cli, vapor-cli:1.70
+          tools: behat:3.20, infection:0.20.x, churn:1.5, flex:v2, phan:4.0, php-cs-fixer:3.4, phpcs:3.5.x, phpcbf:3.5, phpcpd:v6.x, phpDocumentor:3.1, phpspec:7.2, phpstan:0.12, phpmd:2.9, cs2pr:1.4, phpunit:9.5, phpunit-bridge:5, phpunit-polyfills:1.0, psalm:4.4, phing:2.x, phinx:0.12, phive:0.14, deployer:v6, composer:2.9.x, symfony-cli
       - name: Run simple-phpunit install
         run: simple-phpunit install
       - name: Test action side effects
@@ -192,7 +192,6 @@ jobs:
           deployer -V
           simple-phpunit --version
           symfony -V
-          vapor -V
           php -r "if(preg_match('/.*Composer.* 2.*/', @exec('composer -V')) == 0) {throw new Exception('Wrong composer version');}"
       - name: Test flex
         run: composer global show symfony/flex
@@ -209,6 +208,14 @@ jobs:
         run: |
           echo '<?php echo "test"; ?>' > $RUNNER_TOOL_CACHE/test.php
           phpmd $RUNNER_TOOL_CACHE/test.php text cleancode
+      - name: Install Vapor CLI on PHP 8.2
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: '8.2'
+          tools: vapor-cli:1.70
+      - name: Test Vapor CLI 1.70
+        shell: bash
+        run: vapor -V | grep -E '^Laravel Vapor 1\.70\.[0-9]+[[:space:]]*$'
   old_versions:
     name: old_versions
     needs: major_minor
