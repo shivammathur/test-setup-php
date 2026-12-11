@@ -1,0 +1,43 @@
+name: Verify PHP libpq runtime
+on:
+  push:
+    branches: [test/libpq-16.16]
+    paths: [runtime-plan.json]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: plan
+        run: echo "matrix=$(jq -c '[.[] | {php,runner,run_id}]' runtime-plan.json)" >> "$GITHUB_OUTPUT"
+  test:
+    needs: plan
+    name: ${{ matrix.php }} libpq TLS and SCRAM
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ secrets.PHP_WINDOWS_BUILDER_TOKEN || secrets.GH_TOKEN || github.token }}
+          repository: shivammathur/php-windows-builder
+          run-id: ${{ matrix.run_id }}
+          name: artifacts
+          path: artifacts
+      - name: Exercise the candidate PHP client libraries
+        shell: pwsh
+        run: ./scripts/test-libpq-runtime.ps1 -Target '${{ matrix.php }}'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: libpq-runtime-${{ matrix.php }}
+          path: reports
