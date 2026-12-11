@@ -1,0 +1,49 @@
+name: Isolate PHP source test failures
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: Exact PHP artifacts, source commits, and failing cases
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  test:
+    name: ${{ matrix.php }} ${{ matrix.case }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          path: source
+      - uses: actions/checkout@v4
+        with:
+          repository: shivammathur/php-windows-builder
+          ref: 182dd36a615eb0867075b8151659805d094540d6
+          path: builder
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.PHP_WINDOWS_BUILDER_TOKEN || secrets.GH_TOKEN || github.token }}
+          repository: shivammathur/php-windows-builder
+          run-id: ${{ matrix.run }}
+          name: artifacts
+          path: artifacts
+      - name: Repeat the case with original settings and without curl
+        shell: pwsh
+        env:
+          QA_TARGET: ${{ toJSON(matrix) }}
+        run: ./scripts/repeat-source-failure.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-failure-${{ matrix.php }}-${{ matrix.case }}
+          path: reports
+          if-no-files-found: error

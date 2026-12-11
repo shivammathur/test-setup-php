@@ -1,5 +1,5 @@
 name: curl 8.24.0 PHP artifact QA
-run-name: curl 8.24.0 PHP QA (${{ inputs.phase }})
+run-name: curl 8.24.0 PHP QA (${{ inputs.suite || 'artifact' }}, ${{ inputs.phase }})
 on:
   workflow_dispatch:
     inputs:
@@ -11,11 +11,17 @@ on:
         type: choice
         options: [candidate, published]
         default: candidate
+      suite:
+        description: Artifact validation or isolated source failures
+        type: choice
+        options: [artifact, source]
+        default: artifact
 permissions:
   actions: read
   contents: read
 jobs:
   test:
+    if: ${{ inputs.suite != 'source' }}
     name: PHP ${{ matrix.php }} artifact QA
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -49,3 +55,9 @@ jobs:
           name: php-qa-${{ matrix.php }}-${{ inputs.phase }}
           path: reports
           if-no-files-found: error
+  source-failures:
+    if: ${{ inputs.suite == 'source' }}
+    uses: ./.github/workflows/source-failure-qa.yml
+    with:
+      matrix: ${{ inputs.matrix }}
+    secrets: inherit
