@@ -69,7 +69,7 @@ foreach ($zip in $zips) {
   }
 }
 $hashes | ConvertTo-Json -Depth 4 | Set-Content "$reportsPath/artifact-hashes.json"
-foreach ($variant in @('x64-ts','x64-nts','x86-ts','x86-nts')) {
-  if (!$seen.ContainsKey($variant)) { throw "Missing $variant" }
+foreach ($runtimeVariant in @('x64-ts','x64-nts','x86-ts','x86-nts')) {
+  if (!$seen.ContainsKey($runtimeVariant)) { throw "Missing $runtimeVariant" }
 }
 if ($failed) { throw 'One or more artifact QA suites failed' }
