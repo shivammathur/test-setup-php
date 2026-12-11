@@ -155,7 +155,9 @@ jobs:
       fail-fast: false
       matrix:
         operating-system: [ubuntu-24.04, ubuntu-22.04, windows-latest, macos-latest]
-        php-versions: ['8.1']
+        php-versions: ['8.2']
+    env:
+      SYMFONY_PHPUNIT_VERSION: '11.5'
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -164,7 +166,14 @@ jobs:
         timeout-minutes: 30
         with:
           php-version: ${{ matrix.php-versions }}
-          tools: behat:3.20, infection:0.20.x, churn:1.5, flex:v2, phan:4.0, php-cs-fixer:3.4, phpcs:3.5.x, phpcbf:3.5, phpcpd:v6.x, phpDocumentor:3.1, phpspec:7.2, phpstan:0.12, phpmd:2.9, cs2pr:1.4, phpunit:9.5, phpunit-bridge:5, phpunit-polyfills:1.0, psalm:4.4, phing:2.x, phinx:0.12, phive:0.14, deployer:v6, composer:2.9.x, symfony-cli
+          tools: >-
+            behat:4.1, infection:0.31.x, churn:1.7, flex:v2.12, phan:6.0, php-cs-fixer:3.95,
+            phpcs:4.0.x, phpcbf:4.0, phpcpd:v6.x, phpDocumentor:3.10, phpspec:8.4, phpstan:2.4,
+            phpmd:3.0, cs2pr:1.8, phpunit:11.5, phpunit-bridge:8.2, phpunit-polyfills:4.0,
+            psalm:7.36, phing:3.1.x, phinx:0.16, phive:0.16, deployer:v7.5, composer:2.11,
+            symfony-cli:5.23, vapor-cli:1.70
+        env:
+          fail-fast: true
       - name: Run simple-phpunit install
         run: simple-phpunit install
       - name: Test action side effects
@@ -192,7 +201,7 @@ jobs:
           deployer -V
           simple-phpunit --version
           symfony -V
-          php -r "if(preg_match('/.*Composer.* 2.*/', @exec('composer -V')) == 0) {throw new Exception('Wrong composer version');}"
+          php -r "if(preg_match('/^Composer version 2\.11\./', @exec('composer -V')) == 0) {throw new Exception('Wrong composer version');}"
       - name: Test flex
         run: composer global show symfony/flex
       - name: Test pecl
@@ -201,18 +210,13 @@ jobs:
       - name: Test phpmd on windows
         if: matrix.operating-system == 'windows-latest'
         run: |
-          Set-Content -Path $RUNNER_TOOL_CACHE\test.php -Value '<?php echo "test"; ?>'
-          phpmd $RUNNER_TOOL_CACHE\test.php text cleancode
+          Set-Content -Path "$env:RUNNER_TOOL_CACHE\test.php" -Value '<?php echo "test"; ?>'
+          phpmd analyze "$env:RUNNER_TOOL_CACHE\test.php" --format text --ruleset cleancode
       - name: Test phpmd
         if: matrix.operating-system != 'windows-latest'
         run: |
           echo '<?php echo "test"; ?>' > $RUNNER_TOOL_CACHE/test.php
-          phpmd $RUNNER_TOOL_CACHE/test.php text cleancode
-      - name: Install Vapor CLI on PHP 8.2
-        uses: shivammathur/setup-php@develop
-        with:
-          php-version: '8.2'
-          tools: vapor-cli:1.70
+          phpmd analyze "$RUNNER_TOOL_CACHE/test.php" --format text --ruleset cleancode
       - name: Test Vapor CLI 1.70
         shell: bash
         run: vapor -V | grep -E '^Laravel Vapor 1\.70\.[0-9]+[[:space:]]*$'
