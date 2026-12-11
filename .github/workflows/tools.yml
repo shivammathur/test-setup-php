@@ -1,0 +1,81 @@
+name: Verify major_minor tools on PHP 8.2
+on: push
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  BLACKFIRE_SERVER_ID: ${{ secrets.BLACKFIRE_SERVER_ID }}
+  BLACKFIRE_SERVER_TOKEN: ${{ secrets.BLACKFIRE_SERVER_TOKEN }}
+  BLACKFIRE_CLIENT_ID: ${{ secrets.BLACKFIRE_CLIENT_ID }}
+  BLACKFIRE_CLIENT_TOKEN: ${{ secrets.BLACKFIRE_CLIENT_TOKEN }}
+jobs:
+  major_minor:
+    name: major_minor
+    runs-on: ${{ matrix.operating-system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        operating-system: [ubuntu-24.04, ubuntu-22.04, windows-latest, macos-latest]
+        php-versions: ['8.2']
+    env:
+      SYMFONY_PHPUNIT_VERSION: '11.5'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install PHP
+        uses: shivammathur/setup-php@develop
+        timeout-minutes: 30
+        with:
+          php-version: ${{ matrix.php-versions }}
+          tools: >-
+            behat:4.1, infection:0.31.x, churn:1.7, flex:v2.12, phan:6.0, php-cs-fixer:3.95,
+            phpcs:4.0.x, phpcbf:4.0, phpcpd:v6.x, phpDocumentor:3.10, phpspec:8.4, phpstan:2.4,
+            phpmd:3.0, cs2pr:1.8, phpunit:11.5, phpunit-bridge:8.2, phpunit-polyfills:4.0,
+            psalm:7.36, phing:3.1.x, phinx:0.16, phive:0.16, deployer:v7.5, composer:2.11,
+            symfony-cli:5.23, vapor-cli:1.70
+        env:
+          fail-fast: true
+      - name: Run simple-phpunit install
+        run: simple-phpunit install
+      - name: Test action side effects
+        run: php -r "if(strpos(@exec('git status'), 'nothing to commit') === false) {throw new Exception('Action has side effects');}"
+      - name: Testing Tools
+        run: |
+          behat -V
+          churn -V
+          composer -V
+          phan -v
+          infection -V
+          php-cs-fixer -V
+          phpcs --version
+          phpcbf --version
+          phpcpd --version
+          phpdocumentor --version
+          phpspec -V
+          phpstan -V
+          cs2pr version
+          phpunit --version
+          psalm -v
+          phing -v
+          phinx -V
+          phive status
+          deployer -V
+          simple-phpunit --version
+          symfony -V
+          php -r "if(preg_match('/^Composer version 2\.11\./', @exec('composer -V')) == 0) {throw new Exception('Wrong composer version');}"
+      - name: Test flex
+        run: composer global show symfony/flex
+      - name: Test pecl
+        if: matrix.operating-system != 'windows-latest'
+        run: pecl -V
+      - name: Test phpmd on windows
+        if: matrix.operating-system == 'windows-latest'
+        run: |
+          Set-Content -Path "$env:RUNNER_TOOL_CACHE\test.php" -Value '<?php echo "test"; ?>'
+          phpmd analyze "$env:RUNNER_TOOL_CACHE\test.php" --format text --ruleset cleancode
+      - name: Test phpmd
+        if: matrix.operating-system != 'windows-latest'
+        run: |
+          echo '<?php echo "test"; ?>' > $RUNNER_TOOL_CACHE/test.php
+          phpmd analyze "$RUNNER_TOOL_CACHE/test.php" --format text --ruleset cleancode
+      - name: Test Vapor CLI 1.70
+        shell: bash
+        run: vapor -V | grep -E '^Laravel Vapor 1\.70\.[0-9]+[[:space:]]*$'
