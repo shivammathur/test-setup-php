@@ -41,7 +41,8 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/run-winlibs-deps-suite.ps1 -ArtifactsDirectory artifacts -ReportsDirectory reports `
-            -RunId '${{ matrix.run_id }}' -RunTitle '${{ matrix.title }}' -PhpTarget '${{ matrix.php }}'
+            -RunId '${{ matrix.run_id }}' -RunTitle '${{ matrix.title }}' -PhpTarget '${{ matrix.php }}' `
+            -Variant '${{ matrix.variant || 'compat' }}'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

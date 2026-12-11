@@ -1308,8 +1308,13 @@ function test_curl_configuration(): void
         }
     }
     assert_true(defined('CURL_VERSION_NTLM'), 'CURL_VERSION_NTLM should be defined');
-    assert_true(((int) $version['features'] & CURL_VERSION_NTLM) !== 0, 'NTLM must be enabled');
-    foreach (['smb', 'smbs', 'scp', 'sftp'] as $protocol) {
+    $expectedNtlm = getenv('WINLIBS_QA_EXPECT_NTLM') !== 'false';
+    $expectedSmb = getenv('WINLIBS_QA_EXPECT_SMB') !== 'false';
+    assert_same($expectedNtlm, ((int) $version['features'] & CURL_VERSION_NTLM) !== 0, 'NTLM availability must match the variant');
+    foreach (['smb', 'smbs'] as $protocol) {
+        assert_same($expectedSmb, in_array($protocol, $version['protocols'], true), "{$protocol} availability must match the variant");
+    }
+    foreach (['scp', 'sftp'] as $protocol) {
         assert_true(in_array($protocol, $version['protocols'], true), "{$protocol} must be enabled");
     }
     if (array_key_exists('brotli_version', $version)) {

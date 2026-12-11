@@ -15,8 +15,8 @@ if (isset($r['proxy'])) {
 if (isset($r['pin'])) { $options[CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256] = $r['pin']; }
 if (isset($r['http2'])) { $options[CURLOPT_HTTP_VERSION] = CURL_HTTP_VERSION_2_0; }
 $options[CURLOPT_FAILONERROR] = true;
-curl_setopt_array($ch, $options);
-$body = curl_exec($ch);
+$configured = curl_setopt_array($ch, $options);
+$body = $configured ? curl_exec($ch) : false;
 echo json_encode(['code' => curl_errno($ch), 'error' => curl_error($ch),
     'body' => base64_encode($body === false ? '' : $body),
     'http_version' => curl_getinfo($ch, CURLINFO_HTTP_VERSION)], JSON_THROW_ON_ERROR);

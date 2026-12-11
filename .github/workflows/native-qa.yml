@@ -18,7 +18,7 @@ jobs:
         run: echo "matrix=$(jq -c . native-matrix.json)" >> "$GITHUB_OUTPUT"
   test:
     needs: matrix
-    name: curl PHP ${{ matrix.php }} ${{ matrix.arch }}
+    name: curl PHP ${{ matrix.php }} ${{ matrix.variant || 'compat' }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -28,8 +28,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: shivammathur/winlib-builder
-          ref: 7aae7c6e333e68e745a71ac63d41036e02f1e5e6
+          repository: winlibs/winlib-builder
+          ref: 999158a1c0de56fae04a672e1498af93134baa39
           path: winlib-builder
       - uses: actions/setup-python@v5
         with:
@@ -38,7 +38,7 @@ jobs:
       - run: python -m pip install impacket==0.13.1 h2==4.3.0 brotli==1.2.0 zstandard==0.25.0 paramiko==4.0.0
       - uses: actions/download-artifact@v4
         with:
-          repository: shivammathur/winlib-builder
+          repository: winlibs/winlib-builder
           github-token: ${{ secrets.GITHUB_TOKEN }}
           run-id: ${{ matrix.run }}
           name: ${{ matrix.tag }}-${{ matrix.vs }}-${{ matrix.arch }}
@@ -50,10 +50,10 @@ jobs:
         run: ./winlib-builder/scripts/fetch-deps.ps1 -lib curl -version '${{ matrix.php }}' -vs '${{ matrix.vs }}' -arch '${{ matrix.arch }}' -stability staging
       - name: Validate candidate
         shell: pwsh
-        run: ./scripts/run-native-qa.ps1 -Arch '${{ matrix.arch }}' -Run '${{ matrix.run }}' -Tag '${{ matrix.tag }}'
+        run: ./scripts/run-native-qa.ps1 -Arch '${{ matrix.arch }}' -Run '${{ matrix.run }}' -Tag '${{ matrix.tag }}' -Variant '${{ matrix.variant || 'compat' }}'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-${{ matrix.php }}-${{ matrix.arch }}
+          name: native-${{ matrix.php }}-${{ matrix.variant || 'compat' }}-${{ matrix.arch }}
           path: reports
           if-no-files-found: error

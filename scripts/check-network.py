@@ -35,6 +35,7 @@ target = parser.add_mutually_exclusive_group(required=True)
 target.add_argument('--curl')
 target.add_argument('--php')
 parser.add_argument('--ini')
+parser.add_argument('--expect-ntlm', choices=['true', 'false'], default='true')
 parser.add_argument('--report', required=True)
 args = parser.parse_args()
 PAYLOAD = b'curl 8.24.0 network compatibility\n' * 200
@@ -291,20 +292,25 @@ try:
         transfer('https-cn-only-rejected', f'https://localhost:{cn}/', 60, ca=str(cn_ca))
         transfer('https-wrong-name-rejected', f'https://localhost:{wrong}/', 60, ca=str(wrong_ca))
         transfer('http2-alpn', f'https://localhost:{http2}/', ca=str(root / 'h2.pem'), http2=True)
-        transfer('ntlm-origin', f'http://127.0.0.1:{origin}/', user='WINLIBS\\curltest:curltest', ntlm=True)
-        transfer('ntlm-https', f'https://localhost:{secure_origin}/', ca=str(ca), user='WINLIBS\\curltest:curltest', ntlm=True)
-        transfer('ntlm-origin-bad-password', f'http://127.0.0.1:{origin}/', 22, user='WINLIBS\\curltest:wrong', ntlm=True)
-        transfer('ntlm-proxy', 'http://target.invalid/resource', proxy=f'http://127.0.0.1:{proxy}', proxy_user='WINLIBS\\curltest:curltest')
-        transfer('ntlm-proxy-bad-password', 'http://target.invalid/resource', 22, proxy=f'http://127.0.0.1:{proxy}', proxy_user='WINLIBS\\curltest:wrong')
+        ntlm_enabled = args.expect_ntlm == 'true'
+        unavailable = 4 if args.php else 2
+        success_code = 0 if ntlm_enabled else unavailable
+        bad_password_code = 22 if ntlm_enabled else unavailable
+        transfer('ntlm-origin', f'http://127.0.0.1:{origin}/', success_code, user='WINLIBS\\curltest:curltest', ntlm=True)
+        transfer('ntlm-https', f'https://localhost:{secure_origin}/', success_code, ca=str(ca), user='WINLIBS\\curltest:curltest', ntlm=True)
+        transfer('ntlm-origin-bad-password', f'http://127.0.0.1:{origin}/', bad_password_code, user='WINLIBS\\curltest:wrong', ntlm=True)
+        transfer('ntlm-proxy', 'http://target.invalid/resource', success_code, proxy=f'http://127.0.0.1:{proxy}', proxy_user='WINLIBS\\curltest:curltest')
+        transfer('ntlm-proxy-bad-password', 'http://target.invalid/resource', bad_password_code, proxy=f'http://127.0.0.1:{proxy}', proxy_user='WINLIBS\\curltest:wrong')
         transfer('sftp-pinned-key', f'sftp://127.0.0.1:{ssh}/payload', user='curltest:curltest', pin=pin)
         transfer('sftp-bad-password', f'sftp://127.0.0.1:{ssh}/payload', 67, user='curltest:wrong', pin=pin)
-        if sorted(auth_successes) != ['origin', 'origin-https', 'proxy']:
+        expected_auth = ['origin', 'origin-https', 'proxy'] if ntlm_enabled else []
+        if sorted(auth_successes) != expected_auth:
             raise AssertionError(f'NTLM proof validation mismatch: {auth_successes}')
 finally:
     for server in servers:
         server.shutdown()
         server.server_close()
     Path(args.report).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.report).write_text(json.dumps({'results': results, 'ntlm_validated': auth_successes}, indent=2))
+    Path(args.report).write_text(json.dumps({'results': results, 'ntlm_validated': auth_successes, 'expected_ntlm': args.expect_ntlm == 'true'}, indent=2))
 if len(results) != 15 or not all(row['passed'] for row in results):
     raise SystemExit(1)

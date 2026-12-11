@@ -3,7 +3,8 @@ param(
   [Parameter(Mandatory)][string] $ReportsDirectory,
   [Parameter(Mandatory)][string] $RunId,
   [Parameter(Mandatory)][string] $RunTitle,
-  [Parameter(Mandatory)][string] $PhpTarget
+  [Parameter(Mandatory)][string] $PhpTarget,
+  [ValidateSet('compat','vanilla')][string] $Variant = 'compat'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,9 @@ foreach ($zip in $zips) {
     $env:WINLIBS_QA_BUILD_DIR = $buildDir
     $env:WINLIBS_QA_PHP_INI = $ini
     $env:WINLIBS_QA_EXPECT_CURL_VERSION = '8.24.0'
+    $expected = if ($Variant -eq 'compat') { 'true' } else { 'false' }
+    $env:WINLIBS_QA_EXPECT_NTLM = $expected
+    $env:WINLIBS_QA_EXPECT_SMB = $expected
     $env:WINLIBS_QA_REPORT_DIR = $report
     Get-ChildItem $buildDir -Recurse -File | Where-Object { $_.Extension -in '.exe','.dll','.json' } | ForEach-Object {
       @{file=[IO.Path]::GetRelativePath($buildDir, $_.FullName); sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash}
@@ -48,16 +52,14 @@ foreach ($zip in $zips) {
     foreach ($extension in @('curl')) {
       $ri = & $php -c $ini --ri $extension
       $ri | Tee-Object "$report/ri-$extension.txt"
-      if ($extension -eq 'gd' -and ($ri -join "`n") -notmatch 'FreeType Version => 2\.15\.0(?:\s|$)') { throw 'GD must link FreeType 2.15.0' }
       if ($LASTEXITCODE) { throw "Cannot load $extension" }
     }
     & $php -c $ini tests/winlibs-deps-exhaustive.php --junit "$report/junit.xml" --json "$report/result.json" `
       --run-id $RunId --run-title $RunTitle --php-target $PhpTarget --artifact $zip.Name --arch $arch --ts $ts --vs $vs *>&1 | Tee-Object "$report/suite.log"
     if ($LASTEXITCODE) { $failed = $true }
-    $smb = 'true'
-    python scripts/check-smb.py --php $php --ini $ini --expect-smb $smb --report "$report/smb.json"
+    python scripts/check-smb.py --php $php --ini $ini --expect-smb $expected --report "$report/smb.json"
     if ($LASTEXITCODE) { $failed = $true }
-    python scripts/check-network.py --php $php --ini $ini --report "$report/network.json"
+    python scripts/check-network.py --php $php --ini $ini --expect-ntlm $expected --report "$report/network.json"
     if ($LASTEXITCODE) { $failed = $true }
   } catch {
     $failed = $true
