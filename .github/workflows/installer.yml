@@ -1,0 +1,158 @@
+name: Installer regression checks
+on: push
+permissions:
+  contents: read
+env:
+  update: 'false'
+  fail-fast: 'true'
+
+jobs:
+  apt:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: shivammathur/setup-php
+          ref: d0d3806f3c6078427144d04b251db1535b2ce53b
+          path: action
+          persist-credentials: false
+      - name: Check existing repositories, shared files, rollback and component preservation
+        run: bash apt.sh
+      - name: Fetch the signed PHP index and reuse a custom key and filename
+        run: bash live-apt.sh
+      - name: Reject ordinary PHP after simulated installer failures
+        run: bash missing-build.sh
+
+  composer:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - name: Seed project
+        shell: pwsh
+        run: |
+          Set-Content -Path project.json -Value '{"name":"example/project","require":{}}'
+          Copy-Item project.json original.json
+      - name: Install scoped tools with project overrides
+        uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.31, ecs:12.6.2
+        env:
+          COMPOSER: ${{ github.workspace }}/project.json
+          COMPOSER_VENDOR_DIR: ${{ github.workspace }}/deps
+          COMPOSER_BIN_DIR: ${{ github.workspace }}/bin
+      - name: Verify scoped manifests, executable versions and unchanged project
+        shell: pwsh
+        run: |
+          if ((Get-FileHash project.json).Hash -ne (Get-FileHash original.json).Hash) { throw 'Project manifest modified' }
+          foreach ($path in @('bin', 'deps', 'project.lock')) {
+            if (Test-Path $path) { throw "Unexpected project path $path" }
+          }
+          $root = if ($IsWindows) { "$env:APPDATA/Composer" } else { "$HOME/.composer" }
+          foreach ($name in @('phpstan','easy-coding-standard')) {
+            $dir = "$root/vendor/bin/_tools/$name"
+            if (!(Test-Path "$dir/vendor/autoload.php")) { throw "Missing installation at $dir" }
+            Get-Content "$dir/composer.json"
+          }
+          Get-Command phpstan,ecs
+          $result = phpstan --version | Out-String
+          $result
+          if ($LASTEXITCODE -or $result -notmatch '2\.1\.31') { throw 'PHPStan version' }
+          $result = ecs --version | Out-String
+          $result
+          if ($LASTEXITCODE -or $result -notmatch '12\.6\.2') { throw 'ECS version' }
+
+  phpstan:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.30@sha256:9b75057f287c127c257ae0cdfce36b82b5fe75f40114de9ed8f2e6a0b03e8100
+      - run: phpstan --version | grep -F '2.1.30'
+      - uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.31
+      - name: Verify actual launcher and resolved version
+        run: |
+          type -a phpstan
+          readlink "$RUNNER_TOOL_CACHE/setup-php/tools/phpstan" | grep -F '/_tools/phpstan/vendor/bin/phpstan'
+          phpstan --version | grep -F '2.1.31'
+
+  downloads:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: deployer:7.5.12
+      - name: Inspect installed Deployer
+        run: |
+          $result = dep -V | Out-String
+          $result
+          if ($LASTEXITCODE -or $result -notmatch '7\.5\.12') { throw 'Missing previous version' }
+      - name: Request nonexistent Deployer with fail-fast enabled
+        id: missing
+        continue-on-error: true
+        uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: deployer:99.99.99
+      - name: Assert failure and check restored executable
+        env:
+          OUTCOME: ${{ steps.missing.outcome }}
+        run: |
+          if ($env:OUTCOME -ne 'failure') { throw 'fail-fast did not stop setup' }
+          $result = dep -V | Out-String
+          $result
+          if ($LASTEXITCODE -or $result -notmatch '7\.5\.12') { throw 'Backup not restored' }
+
+  builds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {ts: zts, asan: 'false', dir: 20230831-zts}
+          - {ts: nts, asan: 'true', dir: 20230831-asan}
+          - {ts: zts, asan: 'true', dir: 20230831-zts-asan}
+    steps:
+      - uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: none
+        env:
+          phpts: ${{ matrix.ts }}
+          asan: ${{ matrix.asan }}
+      - name: Inspect installed PHP binary and extension directory
+        env:
+          EXPECTED: ${{ matrix.dir }}
+        run: |
+          php -v
+          php-config --extension-dir
+          test "$(php-config --extension-dir)" = "/usr/lib/php/$EXPECTED"
+          test "$(php -nr 'echo ini_get("extension_dir");')" = "/usr/lib/php/$EXPECTED"
+          if [[ $EXPECTED == *-zts* ]]; then php -nr 'exit(PHP_ZTS ? 0 : 1);'; fi
+          if [[ $EXPECTED == *-asan ]]; then
+            ldd "$(command -v php)" | grep -E 'libasan|libubsan' || nm -D "$(command -v php)" | grep '__asan_init'
+          fi
