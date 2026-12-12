@@ -46,6 +46,7 @@ jobs:
       - run: bash qa/prepare.sh
       - name: Set up PHP
         id: php
+        continue-on-error: ${{ matrix.kind == 'builder-availability' }}
         uses: ./action
         with:
           php-version: ${{ matrix.php }}
@@ -61,7 +62,21 @@ jobs:
           update: ${{ matrix.kind == 'cache-update-off' && 'false' || 'true' }}
           fail_fast: 'true'
           verbose: 'true'
+      - name: Identify a missing Debian ARM64 archive separately from an installer regression
+        if: matrix.kind == 'builder-availability' && steps.php.outcome == 'failure'
+        run: |
+          # shellcheck disable=SC1091
+          . /etc/os-release
+          test "$ID" = debian
+          test "$(dpkg --print-architecture)" = arm64
+          file="php_$EXPECTED+debian${VERSION_ID}_arm64.tar.zst"
+          url="https://github.com/shivammathur/php-builder/releases/download/$EXPECTED/$file"
+          test "$(curl -sSL --max-time 20 -o /tmp/response -w '%{http_code}' "$url")" = 404
+          printf 'Not Found' | cmp - "/tmp/$file"
+          cmp /tmp/response "/tmp/$file"
+          echo "::warning::BLOCKED $MODE $file returned HTTP 404. PHP was not installed."
       - name: Verify PHP, extensions, and downstream APT
+        if: steps.php.outcome == 'success'
         run: bash qa/verify.sh
         env:
           REPORTED: ${{ steps.php.outputs.php-version }}

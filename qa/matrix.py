@@ -14,7 +14,11 @@ for suffix in ("", "-arm"):
                 for mode in ("stock", "fast"):
                     case("packages", "8.2", mode)
                 if container:
-                    case("builder", "8.4")
+                    if distribution == "debian" and suffix:
+                        for mode in ("stock", "fast"):
+                            case("builder-availability", "8.4", mode)
+                    else:
+                        case("builder", "8.4")
                     if distribution == "debian":
                         case("debugsym", "8.2")
                     if distribution == "ubuntu" and version == "24.04":

@@ -5,8 +5,8 @@ php --ini
 php -m
 # shellcheck disable=SC2016
 php -r '
-$v = preg_replace("~-\d+\+ubuntu.*$~", "", PHP_VERSION);
-if ($v !== getenv("REPORTED")) exit(1);
+$v = preg_replace("~-\d+\+(ubuntu|debsuryorg).*$~", "", PHP_VERSION);
+if ($v !== getenv("REPORTED")) throw new Exception("Version ".PHP_VERSION." differs from ".getenv("REPORTED"));
 if (getenv("EXPECTED") !== "pre" && strpos($v, getenv("EXPECTED").".") !== 0) exit(2);
 if ((bool)PHP_ZTS !== (getenv("THREAD") === "zts")) exit(3);
 if (ini_get("post_max_size") !== "256M") exit(4);
