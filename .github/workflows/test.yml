@@ -16,7 +16,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: pie, phpstan
-      - run: pie install phpstan/turbo   
+      - run: sudo pie install phpstan/turbo 
       - shell: bash
         run: |
           phpstan -V
