@@ -1,0 +1,140 @@
+name: Compare PHP and tool selection
+on: push
+permissions:
+  contents: read
+env:
+  update: 'false'
+  fail-fast: 'true'
+
+jobs:
+  tools:
+    name: ${{ matrix.ref }} - ${{ matrix.os }} - ${{ matrix.scenario }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ref: '2.40.0'
+            os: ubuntu-24.04
+            scenario: lowest
+            tools: 'phpstan:2.1'
+            lowest: '1'
+          - ref: '2.40.0'
+            os: macos-15
+            scenario: lowest
+            tools: 'phpstan:2.1'
+            lowest: '1'
+          - ref: '2.40.0'
+            os: windows-2025
+            scenario: lowest
+            tools: 'phpstan:2.1'
+            lowest: '1'
+          - ref: '2.40.0'
+            os: windows-2025
+            scenario: checksum-rector
+            tools: 'phpstan:2.1.30@sha256:9b75057f287c127c257ae0cdfce36b82b5fe75f40114de9ed8f2e6a0b03e8100, rector'
+            lowest: '0'
+          - ref: '2.40.0'
+            os: windows-2025
+            scenario: phpstan-rector
+            tools: 'phpstan:2.1.30, rector'
+            lowest: '0'
+          - ref: '2.40.0'
+            os: ubuntu-24.04
+            scenario: rector-phpstan
+            tools: 'rector, phpstan:2.1.30'
+            lowest: '0'
+          - ref: 'develop'
+            os: ubuntu-24.04
+            scenario: lowest
+            tools: 'phpstan:2.1'
+            lowest: '1'
+          - ref: 'develop'
+            os: macos-15
+            scenario: lowest
+            tools: 'phpstan:2.1'
+            lowest: '1'
+          - ref: 'develop'
+            os: windows-2025
+            scenario: lowest
+            tools: 'phpstan:2.1'
+            lowest: '1'
+          - ref: 'develop'
+            os: windows-2025
+            scenario: checksum-rector
+            tools: 'phpstan:2.1.30@sha256:9b75057f287c127c257ae0cdfce36b82b5fe75f40114de9ed8f2e6a0b03e8100, rector'
+            lowest: '0'
+          - ref: 'develop'
+            os: windows-2025
+            scenario: phpstan-rector
+            tools: 'phpstan:2.1.30, rector'
+            lowest: '0'
+          - ref: 'develop'
+            os: ubuntu-24.04
+            scenario: rector-phpstan
+            tools: 'rector, phpstan:2.1.30'
+            lowest: '0'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Setup PHP with 2.40.0
+        if: matrix.ref == '2.40.0'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        id: run0
+        with:
+          php-version: '8.3'
+          tools: ${{ matrix.tools }}
+        env:
+          COMPOSER_PREFER_LOWEST: ${{ matrix.lowest }}
+      - name: Setup PHP with develop
+        if: matrix.ref == 'develop'
+        uses: shivammathur/setup-php@166fed95a903837cb4d9e293eaeb909c9d383e1e
+        id: run1
+        with:
+          php-version: '8.3'
+          tools: ${{ matrix.tools }}
+        env:
+          COMPOSER_PREFER_LOWEST: ${{ matrix.lowest }}
+      - name: Inspect selected PHPStan executable and version
+        shell: pwsh
+        run: |
+          Get-Command phpstan -All | Format-List Definition,CommandType
+          phpstan --version
+          if ($IsWindows) {
+            where.exe phpstan
+            cmd.exe /c 'phpstan --version'
+          }
+          if (Get-Command rector -ErrorAction SilentlyContinue) { rector --version }
+  extension:
+    name: ${{ matrix.ref }} - Windows built-in version
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ['2.40.0', 'develop']
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Setup PHP with 2.40.0
+        if: matrix.ref == '2.40.0'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        id: run0
+        with:
+          php-version: '8.3'
+          tools: none
+          extensions: json-1.2.1
+        continue-on-error: true
+      - name: Setup PHP with develop
+        if: matrix.ref == 'develop'
+        uses: shivammathur/setup-php@166fed95a903837cb4d9e293eaeb909c9d383e1e
+        id: run1
+        with:
+          php-version: '8.3'
+          tools: none
+          extensions: json-1.2.1
+        continue-on-error: true
+      - name: Compare step result and the version PHP actually loaded
+        env:
+          OUTCOME: ${{ matrix.ref == 'develop' && steps.run1.outcome || steps.run0.outcome }}
+        run: |
+          Write-Output "Setup outcome = $env:OUTCOME"
+          php -r 'echo "Actual JSON version = ", phpversion("json"), PHP_EOL;'
+          php -n -m | Select-String 'json'
