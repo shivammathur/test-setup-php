@@ -1,0 +1,66 @@
+name: Compare bundled PHP extensions with 2.40.0
+on: push
+permissions:
+  contents: read
+env:
+  update: 'false'
+  fail-fast: 'true'
+jobs:
+  compare:
+    name: ${{ matrix.os }} / ${{ matrix.revision }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+        revision: [eb7c497e18156a6bbabfef1d3a82760b9eda3962, d0d3806f3c6078427144d04b251db1535b2ce53b]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: ${{ matrix.revision }}
+          path: action
+          persist-credentials: false
+      - name: Enable the shipped extensions
+        uses: ./action
+        with:
+          php-version: '8.3'
+          extensions: json, mbstring
+          tools: none
+      - name: Verify the PHP runtime before testing suffixes
+        shell: bash
+        run: php -r 'foreach (["json","mbstring"] as $e) { if (!extension_loaded($e)) exit(1); echo $e,"=",phpversion($e),PHP_EOL; }'
+      - name: Request mbstring-stable
+        id: stable
+        uses: ./action
+        continue-on-error: true
+        with:
+          php-version: '8.3'
+          extensions: mbstring-stable
+          tools: none
+      - name: Request mbstring-beta
+        id: beta
+        uses: ./action
+        continue-on-error: true
+        with:
+          php-version: '8.3'
+          extensions: mbstring-beta
+          tools: none
+      - name: Request json-0.0.1
+        id: pin
+        uses: ./action
+        continue-on-error: true
+        with:
+          php-version: '8.3'
+          extensions: json-0.0.1
+          tools: none
+      - name: Record setup outcomes and resulting runtime
+        shell: bash
+        env:
+          STABLE: ${{ steps.stable.outcome }}
+          BETA: ${{ steps.beta.outcome }}
+          PIN: ${{ steps.pin.outcome }}
+        run: |
+          printf 'mbstring-stable=%s mbstring-beta=%s json-0.0.1=%s\n' "$STABLE" "$BETA" "$PIN" | tee -a "$GITHUB_STEP_SUMMARY"
+          php -r 'foreach (["json","mbstring"] as $e) echo $e,"=",phpversion($e),PHP_EOL;'
