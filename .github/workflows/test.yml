@@ -16,7 +16,10 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: pie, phpstan
-      - run: sudo pie install phpstan/turbo 
+      - run: sudo pie install phpstan/turbo
+        if: matrix.os != 'windows-latest'
+      - run: pie install phpstan/turbo
+        if: matrix.os == 'windows-latest'
       - shell: bash
         run: |
           phpstan -V
