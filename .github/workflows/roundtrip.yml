@@ -1,0 +1,132 @@
+name: PHPStan repeated install comparison
+on: push
+permissions:
+  contents: read
+env:
+  update: 'false'
+  fail-fast: 'true'
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: First PHAR
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.30@sha256:9b75057f287c127c257ae0cdfce36b82b5fe75f40114de9ed8f2e6a0b03e8100
+      - name: Record PHPStan command resolution for 2.1.30
+        shell: pwsh
+        run: |
+          Get-Command phpstan -All | Format-List Name, Source, Definition, CommandType
+          $reported = phpstan --version | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Could not run PHPStan" }
+          $reported = $reported.Trim()
+          "Requested 2.1.30, ran $reported" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (-not $reported.Contains('2.1.30')) { Write-Host "::warning::Launcher mismatch for 2.1.30" }
+          if ($IsWindows) {
+            where.exe phpstan
+            cmd.exe /c "phpstan --version"
+          }
+      - name: Switch to Composer
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.31
+      - name: Record PHPStan command resolution for 2.1.31
+        shell: pwsh
+        run: |
+          Get-Command phpstan -All | Format-List Name, Source, Definition, CommandType
+          $reported = phpstan --version | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Could not run PHPStan" }
+          $reported = $reported.Trim()
+          "Requested 2.1.31, ran $reported" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (-not $reported.Contains('2.1.31')) { Write-Host "::warning::Launcher mismatch for 2.1.31" }
+          if ($IsWindows) {
+            where.exe phpstan
+            cmd.exe /c "phpstan --version"
+          }
+      - name: Return to PHAR
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.30@sha256:9b75057f287c127c257ae0cdfce36b82b5fe75f40114de9ed8f2e6a0b03e8100
+      - name: Record PHPStan command resolution for 2.1.30
+        shell: pwsh
+        run: |
+          Get-Command phpstan -All | Format-List Name, Source, Definition, CommandType
+          $reported = phpstan --version | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Could not run PHPStan" }
+          $reported = $reported.Trim()
+          "Requested 2.1.30, ran $reported" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (-not $reported.Contains('2.1.30')) { Write-Host "::warning::Launcher mismatch for 2.1.30" }
+          if ($IsWindows) {
+            where.exe phpstan
+            cmd.exe /c "phpstan --version"
+          }
+  develop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: First PHAR
+        uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.30@sha256:9b75057f287c127c257ae0cdfce36b82b5fe75f40114de9ed8f2e6a0b03e8100
+      - name: Record PHPStan command resolution for 2.1.30
+        shell: pwsh
+        run: |
+          Get-Command phpstan -All | Format-List Name, Source, Definition, CommandType
+          $reported = phpstan --version | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Could not run PHPStan" }
+          $reported = $reported.Trim()
+          "Requested 2.1.30, ran $reported" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (-not $reported.Contains('2.1.30')) { Write-Host "::warning::Launcher mismatch for 2.1.30" }
+          if ($IsWindows) {
+            where.exe phpstan
+            cmd.exe /c "phpstan --version"
+          }
+      - name: Switch to Composer
+        uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.31
+      - name: Record PHPStan command resolution for 2.1.31
+        shell: pwsh
+        run: |
+          Get-Command phpstan -All | Format-List Name, Source, Definition, CommandType
+          $reported = phpstan --version | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Could not run PHPStan" }
+          $reported = $reported.Trim()
+          "Requested 2.1.31, ran $reported" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (-not $reported.Contains('2.1.31')) { Write-Host "::warning::Launcher mismatch for 2.1.31" }
+          if ($IsWindows) {
+            where.exe phpstan
+            cmd.exe /c "phpstan --version"
+          }
+      - name: Return to PHAR
+        uses: shivammathur/setup-php@d0d3806f3c6078427144d04b251db1535b2ce53b
+        with:
+          php-version: '8.3'
+          tools: phpstan:2.1.30@sha256:9b75057f287c127c257ae0cdfce36b82b5fe75f40114de9ed8f2e6a0b03e8100
+      - name: Record PHPStan command resolution for 2.1.30
+        shell: pwsh
+        run: |
+          Get-Command phpstan -All | Format-List Name, Source, Definition, CommandType
+          $reported = phpstan --version | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Could not run PHPStan" }
+          $reported = $reported.Trim()
+          "Requested 2.1.30, ran $reported" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if (-not $reported.Contains('2.1.30')) { Write-Host "::warning::Launcher mismatch for 2.1.30" }
+          if ($IsWindows) {
+            where.exe phpstan
+            cmd.exe /c "phpstan --version"
+          }
