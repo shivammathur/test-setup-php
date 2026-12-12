@@ -1,0 +1,73 @@
+name: APT compatibility on setup-php develop
+on:
+  push:
+    branches: [test/apt-regressions-20261212]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: plan
+        run: echo "matrix=$(python3 qa/matrix.py)" >> "$GITHUB_OUTPUT"
+  check:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.kind }} / ${{ matrix.platform }} / ${{ matrix.php }} / ${{ matrix.mode }}
+    runs-on: ${{ matrix.label }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 20
+    env:
+      MODE: ${{ matrix.mode }}
+      KIND: ${{ matrix.kind }}
+      EXPECTED: ${{ matrix.php }}
+      THREAD: ${{ contains(matrix.kind, 'zts') && 'zts' || 'nts' }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: e148de7f6a2b223e5c60c6f79f0a88cf875bc592
+          path: action
+          persist-credentials: false
+      - run: bash qa/prepare.sh
+      - name: Set up PHP
+        id: php
+        uses: ./action
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.kind == 'packages' && 'sqlite3, redis' || '' }}
+          ini-values: post_max_size=256M
+          tools: none
+        env:
+          runner: ${{ matrix.image && 'self-hosted' || 'github' }}
+          use_builds_cache: ${{ (startsWith(matrix.kind, 'cache') || matrix.kind == 'pre') && 'true' || 'false' }}
+          asan: ${{ contains(matrix.kind, 'asan') && 'true' || 'false' }}
+          phpts: ${{ env.THREAD }}
+          debug: ${{ contains(matrix.kind, 'debug') && 'true' || 'false' }}
+          update: ${{ matrix.kind == 'cache-update-off' && 'false' || 'true' }}
+          fail_fast: 'true'
+          verbose: 'true'
+      - name: Verify PHP, extensions, and downstream APT
+        run: bash qa/verify.sh
+        env:
+          REPORTED: ${{ steps.php.outputs.php-version }}
+      - name: Compare clean, warm, fallback, and restored indexes
+        if: always() && matrix.kind == 'packages' && matrix.mode == 'fast' && matrix.php == '8.2'
+        run: bash qa/metadata.sh
+      - name: Compare third-party repository candidates
+        if: always() && matrix.platform == 'ubuntu-24.04' && matrix.kind == 'packages' && matrix.mode == 'fast'
+        run: bash qa/tools.sh

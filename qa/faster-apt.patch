@@ -1,0 +1,17 @@
+--- a/src/scripts/tools/ppa.sh
++++ b/src/scripts/tools/ppa.sh
+@@ -42,9 +42,12 @@
+ update_lists_helper() {
+   local list=$1
++  local -a options=(-o Acquire::Languages=none
++    -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
++    -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false)
+   command -v sudo >/dev/null && SUDO=sudo
+   if [[ -n "$list" ]]; then
+-    ${SUDO} apt-get update -o Dir::Etc::sourcelist="$list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" -o APT::Update::Error-Mode=any
++    ${SUDO} apt-get update "${options[@]}" -o Dir::Etc::sourcelist="$list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" -o APT::Update::Error-Mode=any
+   else
+-    ${SUDO} apt-get update
++    ${SUDO} apt-get update "${options[@]}"
+   fi
+ }
