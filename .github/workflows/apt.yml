@@ -1,0 +1,86 @@
+name: Compare APT updates
+on:
+  push:
+    branches: [test/faster-apt-20261212]
+permissions:
+  contents: read
+jobs:
+  apt:
+    name: APT / ${{ matrix.os }} / ${{ matrix.order }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04, ubuntu-26.04]
+        order: [ABC, BCA, CAB, ACB, BAC, CBA]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shivammathur/setup-php
+          ref: e148de7f6a2b223e5c60c6f79f0a88cf875bc592 # develop
+          path: setup-php
+          persist-credentials: false
+      - name: Compare cold and warm repository updates
+        run: bash scripts/compare.sh "${{ matrix.order }}"
+  php:
+    name: PHP / ${{ matrix.os }} / ${{ matrix.php }} / ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04, ubuntu-26.04]
+        php: ['5.3', '5.4', '5.5', '5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7']
+        mode: [baseline, fast]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shivammathur/setup-php
+          ref: e148de7f6a2b223e5c60c6f79f0a88cf875bc592 # develop
+          path: setup-php
+          persist-credentials: false
+      - name: Prepare APT and count refreshes
+        run: |
+          if [[ '${{ matrix.mode }}' == fast ]]; then
+            git -C setup-php apply ../scripts/faster-apt.patch
+          fi
+          echo 'APT::Update::Pre-Invoke { "date +%s%N >> /var/log/setup-php-updates"; };' |
+            sudo tee /etc/apt/apt.conf.d/99count-updates
+          sudo install -m 644 /dev/null /var/log/setup-php-updates
+          git -C setup-php diff
+      - name: Timed setup-php
+        id: setup
+        uses: ./setup-php
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: xml, opcache, xdebug, pcov, gd
+          ini-values: post_max_size=256M, short_open_tag=On, date.timezone=Asia/Kolkata
+      - name: Check installed runtime and APT state
+        env:
+          EXPECTED: ${{ matrix.php }}
+          REPORTED: ${{ steps.setup.outputs.php-version }}
+        run: |
+          echo "APT_UPDATES=$(wc -l < /var/log/setup-php-updates)"
+          php -v
+          php -m
+          # shellcheck disable=SC2016
+          php -r '
+            if (strpos(PHP_VERSION, getenv("EXPECTED").".") !== 0 || PHP_VERSION !== getenv("REPORTED")) {
+              throw new Exception("Unexpected runtime or output ".getenv("REPORTED"));
+            }
+            foreach (array("xml", "gd", "xdebug", "pcov") as $ext) {
+              if ($ext === "pcov" && PHP_VERSION_ID < 70100) continue;
+              if (!extension_loaded($ext)) throw new Exception($ext." missing");
+            }
+            if (ini_get("post_max_size") !== "256M" || !ini_get("short_open_tag") || ini_get("date.timezone") !== "Asia/Kolkata") {
+              throw new Exception("Incorrect PHP configuration");
+            }'
+          composer --version
+          sudo apt-get check
