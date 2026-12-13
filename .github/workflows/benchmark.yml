@@ -1,0 +1,50 @@
+name: Verify PHPStan and Turbo logging
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  logs:
+    name: ${{ matrix.mode }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        mode: [default, verbose, explicit, legacy]
+        include:
+          - mode: default
+            tools: phpstan
+          - mode: verbose
+            tools: phpstan
+            verbose: 'true'
+          - mode: explicit
+            tools: 'pie, phpstan'
+          - mode: legacy
+            tools: 'phpstan:2.1.30'
+    steps:
+      - name: Install tools
+        uses: shivammathur/setup-php@17f9b60ae54f87601c290b51591b0a3d7c98bc78
+        with:
+          php-version: '8.4'
+          tools: ${{ matrix.tools }}
+        env:
+          fail-fast: 'true'
+          verbose: ${{ matrix.verbose || 'false' }}
+      - name: Verify installation
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -eo pipefail
+          phpstan -V
+          if [[ "$MODE" == legacy ]]; then
+            phpstan -V | grep -F '2.1.30'
+            php -r 'exit(extension_loaded("phpstan_turbo") ? 1 : 0);'
+          else
+            php --ri phpstan_turbo
+            echo '<?php echo "ok";' > sample.php
+            phpstan analyse --no-progress --level=max --no-ansi sample.php
+          fi
