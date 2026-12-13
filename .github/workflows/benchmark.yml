@@ -1,0 +1,82 @@
+name: Compare PHPStan behavior with 2.40.0
+on: push
+permissions:
+  contents: read
+jobs:
+  inspect:
+    name: ${{ matrix.ref }} - ${{ matrix.mode }} - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, mode: minimal, ref: baseline}
+          - {os: ubuntu-latest, mode: minimal, ref: develop}
+          - {os: windows-latest, mode: no-openssl, ref: baseline}
+          - {os: windows-latest, mode: no-openssl, ref: develop}
+          - {os: windows-latest, mode: minimal-win, ref: develop}
+          - {os: ubuntu-latest, mode: asan, ref: develop}
+          - {os: ubuntu-latest, mode: asan-86, ref: develop}
+          - {os: ubuntu-latest, mode: pie-first, ref: develop}
+          - {os: windows-latest, mode: pie-first, ref: develop}
+          - {os: macos-latest, mode: pie-first, ref: develop}
+    steps:
+      - name: Select test inputs
+        shell: bash
+        env:
+          SCENARIO: ${{ matrix.mode }}
+        run: |
+          tools='phpstan:2.4.0'
+          extensions=''
+          case "$SCENARIO" in
+            no-openssl) extensions=':openssl' ;;
+            pie-first) tools="pie:1.6.4@sha256:0000000000000000000000000000000000000000000000000000000000000000, $tools" ;;
+            minimal-win) extensions='none' ;;
+            minimal) extensions='none, tokenizer, ctype, mbstring, iconv' ;;
+          esac
+          echo "TOOLS_UNDER_TEST=$tools" >> "$GITHUB_ENV"
+          echo "EXTENSIONS_UNDER_TEST=$extensions" >> "$GITHUB_ENV"
+      - name: Setup develop
+        id: develop
+        if: matrix.ref == 'develop'
+        continue-on-error: true
+        uses: shivammathur/setup-php@360df4c129e009cebad25015176fe93ed3eb3834
+        with:
+          php-version: ${{ matrix.mode == 'asan-86' && '8.6' || '8.4' }}
+          tools: ${{ env.TOOLS_UNDER_TEST }}
+          extensions: ${{ env.EXTENSIONS_UNDER_TEST }}
+        env:
+          update: 'false'
+          asan: ${{ startsWith(matrix.mode, 'asan') }}
+          fail-fast: ${{ matrix.mode != 'pie-first' }}
+          verbose: 'true'
+      - name: Setup baseline
+        id: baseline
+        if: matrix.ref == 'baseline'
+        continue-on-error: true
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.mode == 'asan-86' && '8.6' || '8.4' }}
+          tools: ${{ env.TOOLS_UNDER_TEST }}
+          extensions: ${{ env.EXTENSIONS_UNDER_TEST }}
+        env:
+          update: 'false'
+          asan: ${{ startsWith(matrix.mode, 'asan') }}
+          fail-fast: ${{ matrix.mode != 'pie-first' }}
+          verbose: 'true'
+      - name: Verify the PHAR can analyse independent of the Turbo setup outcome
+        shell: bash
+        env:
+          OUTCOME: ${{ matrix.ref == 'develop' && steps.develop.outcome || steps.baseline.outcome }}
+        run: |
+          echo "SETUP outcome=$OUTCOME"
+          php -v
+          php -m
+          if [[ "$RUNNER_OS" == Windows && "$OUTCOME" == failure ]]; then
+            export PATH="/c/tools/php:/c/tools/bin:$PATH"
+          fi
+          php -r 'echo "FIRST turbo=", (int) extension_loaded("phpstan_turbo"), " build=", phpversion("phpstan_turbo"), PHP_EOL;'
+          phpstan --version
+          echo '<?php echo 42;' > example.php
+          phpstan analyse --no-progress --no-ansi --level=max example.php
