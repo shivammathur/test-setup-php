@@ -1,0 +1,33 @@
+name: PHPStan on PHP 7.4
+on: push
+permissions:
+  contents: read
+jobs:
+  php74:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Install PHP 7.4 with PHPStan
+        uses: shivammathur/setup-php@17f9b60ae54f87601c290b51591b0a3d7c98bc78
+        with:
+          php-version: '7.4'
+          tools: phpstan
+        env:
+          fail-fast: 'true'
+      - name: Verify PHPStan analysis without Turbo
+        shell: bash
+        run: |
+          set -eo pipefail
+          php -v
+          php -r 'exit(PHP_MAJOR_VERSION === 7 && PHP_MINOR_VERSION === 4 && !extension_loaded("phpstan_turbo") ? 0 : 1);'
+          phpstan -V
+          type -a phpstan
+          type -a pie || echo "No PIE on PATH"
+          # shellcheck disable=SC2016
+          echo '<?php function twice(int $n): int { return $n * 2; }' > example.php
+          echo '<?php if (extension_loaded("phpstan_turbo")) { throw new RuntimeException("Unexpected Turbo"); }' > verify.php
+          phpstan analyse --level=max --no-progress --no-ansi --autoload-file=verify.php example.php
