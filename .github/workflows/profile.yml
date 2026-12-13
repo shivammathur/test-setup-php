@@ -1,0 +1,54 @@
+name: Ruby selection during PHP archive download
+on:
+  push:
+    branches: [test/php-darwin-ruby-preflight-20261214]
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: PHP ${{ matrix.php }} / ${{ matrix.runner }} / ${{ matrix.treatment }} / ${{ matrix.trial }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4, 5]
+        php: ['8.7', '8.1']
+        runner: [macos-26, macos-26-intel]
+        treatment: [control, preflight]
+    env:
+      PHP_DARWIN_CACHE_ONLY: 'true'
+      PHP_DARWIN_SOURCE_CACHE_READ_ONLY: 'true'
+      PHP_DARWIN_REQUIRE_CACHE: 'true'
+      PHP_VERSION: ${{ matrix.php }}
+      TREATMENT: ${{ matrix.treatment }}
+      TRIAL: ${{ matrix.trial }}
+      PROFILE_CASE: cold
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup PHP from the authenticated published release
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.php }}
+          ini-file: production
+        env:
+          BASH_ENV: ${{ github.workspace }}/install.sh
+      - name: Validate runtime and report the early probe
+        run: |
+          prof=$(cat "$RUNNER_TEMP/php-profile-cold.path")
+          python3 report.py "$prof"
+          php -r 'exit(PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION === getenv("PHP_VERSION") ? 0 : 1);'
+          python3 sample.py "$prof"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: trial-${{ matrix.php }}-${{ matrix.runner }}-${{ matrix.treatment }}-${{ matrix.trial }}
+          path: |
+            observations.json
+            ${{ runner.temp }}/php-profile.*/metrics.json
+            ${{ runner.temp }}/php-profile.*/http.log
+            ${{ runner.temp }}/php-profile.*/events.tsv
+            ${{ runner.temp }}/php-profile.*/install.log
+          if-no-files-found: error
