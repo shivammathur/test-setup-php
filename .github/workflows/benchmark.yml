@@ -1,0 +1,102 @@
+name: Compare PHPStan behavior with 2.40.0
+on: push
+permissions:
+  contents: read
+jobs:
+  inspect:
+    name: ${{ matrix.ref }} - ${{ matrix.mode }} - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, mode: disable, ref: develop}
+          - {os: ubuntu-latest, mode: pie-last, ref: develop}
+          - {os: ubuntu-latest, mode: downgrade, ref: develop}
+          - {os: ubuntu-latest, mode: minimal, ref: develop}
+          - {os: macos-latest, mode: disable, ref: develop}
+          - {os: macos-latest, mode: pie-last, ref: develop}
+          - {os: macos-latest, mode: downgrade, ref: develop}
+          - {os: macos-latest, mode: minimal, ref: develop}
+          - {os: windows-latest, mode: disable, ref: develop}
+          - {os: windows-latest, mode: pie-last, ref: develop}
+          - {os: windows-latest, mode: downgrade, ref: develop}
+          - {os: windows-latest, mode: minimal, ref: develop}
+          - {os: ubuntu-latest, mode: disable, ref: baseline}
+          - {os: ubuntu-latest, mode: pie-last, ref: baseline}
+          - {os: ubuntu-latest, mode: downgrade, ref: baseline}
+          - {os: ubuntu-latest, mode: minimal, ref: baseline}
+          - {os: ubuntu-latest, mode: asan, ref: develop}
+    steps:
+      - name: Select test inputs
+        shell: bash
+        env:
+          SCENARIO: ${{ matrix.mode }}
+        run: |
+          tools='phpstan:2.4.0'
+          extensions=''
+          case "$SCENARIO" in
+            disable) extensions=':phpstan_turbo' ;;
+            pie-last) tools="$tools, pie:1.6.4@sha256:0000000000000000000000000000000000000000000000000000000000000000" ;;
+            minimal) extensions='none' ;;
+          esac
+          echo "TOOLS_UNDER_TEST=$tools" >> "$GITHUB_ENV"
+          echo "EXTENSIONS_UNDER_TEST=$extensions" >> "$GITHUB_ENV"
+      - name: Setup develop
+        if: matrix.ref == 'develop'
+        uses: shivammathur/setup-php@360df4c129e009cebad25015176fe93ed3eb3834
+        with:
+          php-version: '8.4'
+          tools: ${{ env.TOOLS_UNDER_TEST }}
+          extensions: ${{ env.EXTENSIONS_UNDER_TEST }}
+        env:
+          update: 'false'
+          asan: ${{ matrix.mode == 'asan' }}
+          fail-fast: 'false'
+          verbose: ${{ matrix.mode == 'pie-last' || matrix.mode == 'minimal' }}
+      - name: Setup baseline
+        if: matrix.ref == 'baseline'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          tools: ${{ env.TOOLS_UNDER_TEST }}
+          extensions: ${{ env.EXTENSIONS_UNDER_TEST }}
+        env:
+          update: 'false'
+          asan: ${{ matrix.mode == 'asan' }}
+          fail-fast: 'false'
+          verbose: ${{ matrix.mode == 'pie-last' || matrix.mode == 'minimal' }}
+      - name: Record first installation
+        shell: bash
+        run: |
+          php -v
+          php -r 'echo "FIRST turbo=", (int) extension_loaded("phpstan_turbo"), " build=", phpversion("phpstan_turbo"), PHP_EOL;'
+          phpstan --version
+          echo '<?php echo 42;' > example.php
+          phpstan analyse --no-progress --no-ansi --level=max example.php
+      - name: Select PHPStan 2.1 on develop
+        if: matrix.ref == 'develop' && matrix.mode == 'downgrade'
+        uses: shivammathur/setup-php@360df4c129e009cebad25015176fe93ed3eb3834
+        with:
+          php-version: '8.4'
+          tools: 'phpstan:2.1.30'
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Select PHPStan 2.1 on baseline
+        if: matrix.ref == 'baseline' && matrix.mode == 'downgrade'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          tools: 'phpstan:2.1.30'
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Record second installation
+        if: matrix.mode == 'downgrade'
+        shell: bash
+        run: |
+          php -r 'echo "SECOND turbo=", (int) extension_loaded("phpstan_turbo"), " build=", phpversion("phpstan_turbo"), PHP_EOL;'
+          phpstan --version
+          phpstan analyse --no-progress --no-ansi --level=max example.php
