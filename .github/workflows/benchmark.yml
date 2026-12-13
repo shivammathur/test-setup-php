@@ -1,0 +1,102 @@
+name: Parallel and sequential PHPStan and PIE downloads
+
+on: push
+
+permissions:
+  contents: read
+
+env:
+  fail-fast: 'true'
+
+jobs:
+  benchmark:
+    name: ${{ matrix.method }} ${{ matrix.rep }} (${{ matrix.os }}, ${{ matrix.php }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+        rep: [1, 2]
+        method: [sequential, parallel]
+    steps:
+      - name: Install PHPStan and PIE sequentially
+        if: matrix.method == 'sequential'
+        uses: shivammathur/setup-php@b7deabfd1d80f29e18b848966b9a73fb796b6d43
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan
+      - name: Install PHPStan and PIE in parallel
+        if: matrix.method == 'parallel'
+        uses: shivammathur/setup-php@65bd7cc2e191cdcc8241bf914b7cc3778b90253e
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan
+      - name: Check PHPStan and Turbo in PHP and during actual analysis
+        shell: bash
+        run: |
+          set -eo pipefail
+          type -a phpstan
+          php -v
+          phpstan -V
+          # shellcheck disable=SC2016
+          php -r '$loaded = extension_loaded("phpstan_turbo"); echo "Global Turbo: ", $loaded ? phpversion("phpstan_turbo") : "absent", PHP_EOL; exit($loaded ? 0 : 1);'
+          phpstan diagnose
+          echo '<?php echo "ok";' > sample.php
+          cat > verify.php <<'PHP'
+          <?php
+          echo "Turbo during analysis: ", phpversion("phpstan_turbo") ?: "absent", PHP_EOL;
+          PHP
+          phpstan analyse --level=max --no-progress --no-ansi -vvv --autoload-file=verify.php sample.php 2>&1 | tee analysis.log
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            grep -F 'checked in: turbo on' analysis.log
+          else
+            grep -E '^Turbo during analysis: [0-9a-f]+' analysis.log
+          fi
+          if grep -F 'checked in: turbo off' analysis.log; then exit 1; fi
+
+  compatibility:
+    name: Check ${{ matrix.case }} (${{ matrix.os }}, ${{ matrix.php }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        php: ['8.3']
+        case: [checksum, pinned-turbo]
+        include:
+          - case: checksum
+            tools: 'phpstan:2.1.30@sha256:9b75057f287c127c257ae0cdfce36b82b5fe75f40114de9ed8f2e6a0b03e8100, rector'
+            expected: '2.1.30'
+          - case: pinned-turbo
+            tools: 'phpstan:2.4.0@sha256:1c11abdb3f030d51decea6c533be6d1f7145c672a06bb1213e466857c2a57b76'
+            expected: '2.4.0'
+            turbo: 'yes'
+          - {case: arm64, os: ubuntu-24.04-arm, php: '8.4', tools: phpstan, turbo: 'yes'}
+          - {case: first-turbo, os: ubuntu-latest, php: '8.3', tools: 'pie, phpstan:2.2.6', expected: '2.2.6', turbo: 'yes'}
+          - {case: legacy-php, os: ubuntu-latest, php: '8.1', tools: phpstan}
+          - {case: older-stan, os: ubuntu-latest, php: '8.2', tools: 'phpstan:2.3.2', expected: '2.3.2'}
+          - {case: first-82, os: ubuntu-latest, php: '8.2', tools: 'phpstan:2.3.3', expected: '2.3.3', turbo: 'yes'}
+          - {case: older-turbo, os: ubuntu-latest, php: '8.6', tools: 'phpstan:2.3.0', expected: '2.3.0'}
+          - {case: partial, os: ubuntu-latest, php: '8.3', tools: 'phpstan:2.1.*', expected: '2.1.', lowest: '1'}
+          - {case: rector-first, os: windows-latest, php: '8.3', tools: 'rector, phpstan:2.2.6', expected: '2.2.6', turbo: 'yes'}
+    steps:
+      - uses: shivammathur/setup-php@65bd7cc2e191cdcc8241bf914b7cc3778b90253e
+        with:
+          php-version: ${{ matrix.php }}
+          tools: ${{ matrix.tools }}
+        env:
+          COMPOSER_PREFER_LOWEST: ${{ matrix.lowest || '0' }}
+      - name: Check requested PHPStan and global Turbo availability
+        shell: pwsh
+        env:
+          EXPECTED: ${{ matrix.expected }}
+          TURBO: ${{ matrix.turbo }}
+        run: |
+          Get-Command phpstan -All
+          $installed = phpstan -V
+          Write-Host $installed
+          if ($LASTEXITCODE -ne 0 -or ($env:EXPECTED -and $installed -notlike "* $env:EXPECTED*")) { throw "Incorrect PHPStan" }
+          php -r '$loaded = extension_loaded("phpstan_turbo"); echo "Global Turbo: ", $loaded ? phpversion("phpstan_turbo") : "absent", PHP_EOL; exit($loaded === (getenv("TURBO") === "yes") ? 0 : 1);'
