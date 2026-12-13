@@ -1,0 +1,73 @@
+name: Profile published PHP Darwin installs
+on:
+  push:
+    branches: [test/php-darwin-phase-profile-20261213]
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: PHP ${{ matrix.php }} / ${{ matrix.runner }} / ${{ matrix.trial }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      max-parallel: 6
+      fail-fast: false
+      matrix:
+        php: ['5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7']
+        trial: [1, 2]
+        runner: [macos-26]
+        include:
+          - {php: '8.1', runner: macos-26-intel, trial: 1}
+          - {php: '7.3', runner: macos-26-intel, trial: 1}
+          - {php: '8.5', runner: macos-26-intel, trial: 1}
+    env:
+      PHP_DARWIN_CACHE_ONLY: 'true'
+      PHP_DARWIN_SOURCE_CACHE_READ_ONLY: 'true'
+      PHP_DARWIN_REQUIRE_CACHE: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Record the native host
+        run: |
+          uname -m
+          /usr/bin/curl -V
+          prefix=$(brew --prefix)
+          for name in icu4c@78 icu4c@79 aspell; do
+            echo "$name $(readlink "$prefix/opt/$name" || echo missing)"
+          done
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ matrix.php }}
+          ini-file: production
+        env:
+          BASH_ENV: ${{ github.workspace }}/install.sh
+          PROFILE_CASE: cold
+      - name: Check cold install and report its phases
+        if: always()
+        run: |
+          prof=$(cat "$RUNNER_TEMP/php-profile-cold.path")
+          cat "$prof/install.log" "$prof/events.tsv" "$prof/http.log"
+          python3 report.py "$prof"
+          php -v
+          php -r 'exit(PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION === "${{ matrix.php }}" ? 0 : 1);'
+      - name: Profile a direct reinstall on this populated Mac
+        env:
+          PROFILE_CASE: reinstall
+        run: |
+          PROFILE_BOOTSTRAP="$(cat "$RUNNER_TEMP/php-profile-cold.path")/original.sh"
+          export PROFILE_BOOTSTRAP
+          /bin/bash install.sh '${{ matrix.php }}'
+          php -v
+          php -r 'exit(PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION === "${{ matrix.php }}" ? 0 : 1);'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: profile-${{ matrix.php }}-${{ matrix.runner }}-${{ matrix.trial }}
+          path: |
+            ${{ runner.temp }}/php-profile.*/metrics.json
+            ${{ runner.temp }}/php-profile.*/events.tsv
+            ${{ runner.temp }}/php-profile.*/install.log
+            ${{ runner.temp }}/php-profile.*/http.log
+          if-no-files-found: error
