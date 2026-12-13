@@ -1,0 +1,66 @@
+name: PHPStan installation on the parallel branch, develop and Composer
+
+on: push
+
+permissions:
+  contents: read
+
+env:
+  fail-fast: 'true'
+
+jobs:
+  benchmark:
+    name: ${{ matrix.method }} ${{ matrix.sample }} (${{ matrix.os }}, ${{ matrix.php }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+        sample: [1, 2]
+        method: [phar, develop, composer]
+    steps:
+      - name: Install PHPStan and PIE in parallel
+        if: matrix.method == 'phar'
+        uses: shivammathur/setup-php@65bd7cc2e191cdcc8241bf914b7cc3778b90253e
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan
+      - name: Install phpstan/phpstan with global Composer
+        if: matrix.method == 'composer'
+        uses: shivammathur/setup-php@65bd7cc2e191cdcc8241bf914b7cc3778b90253e
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan/phpstan
+      - name: Install with scoped Composer on develop
+        if: matrix.method == 'develop'
+        uses: shivammathur/setup-php@166fed95a903837cb4d9e293eaeb909c9d383e1e
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan
+      - name: Check PHPStan and Turbo in PHP and during actual analysis
+        shell: bash
+        env:
+          METHOD: ${{ matrix.method }}
+        run: |
+          set -eo pipefail
+          echo "Method $METHOD on $RUNNER_OS $RUNNER_ARCH"
+          type -a phpstan
+          php -v
+          phpstan -V
+          # shellcheck disable=SC2016
+          php -r '$loaded = extension_loaded("phpstan_turbo"); echo "Global Turbo: ", $loaded ? phpversion("phpstan_turbo") : "absent", PHP_EOL; exit($loaded === (getenv("METHOD") === "phar") ? 0 : 1);'
+          phpstan diagnose
+          echo '<?php echo "ok";' > sample.php
+          cat > verify.php <<'PHP'
+          <?php
+          echo "Turbo during analysis: ", phpversion("phpstan_turbo") ?: "absent", PHP_EOL;
+          PHP
+          phpstan analyse --level=max --no-progress --no-ansi -vvv --autoload-file=verify.php sample.php 2>&1 | tee analysis.log
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            grep -F 'checked in: turbo on' analysis.log
+          else
+            grep -E '^Turbo during analysis: [0-9a-f]+' analysis.log
+          fi
+          if grep -F 'checked in: turbo off' analysis.log; then exit 1; fi
