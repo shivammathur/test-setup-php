@@ -1,0 +1,68 @@
+name: Profile PIE installation
+on: push
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: ${{ matrix.variant }} (${{ matrix.os }}, ${{ matrix.php }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        php: ['8.3', '8.5']
+        variant: [libdir, path, both]
+    steps:
+      - uses: shivammathur/setup-php@14e51e6672df658bb72af1f2f1dd8e3a5fd8cf3d
+        with:
+          php-version: ${{ matrix.php }}
+          tools: pie
+        env:
+          fail-fast: 'true'
+      - name: Profile PIE subprocess overhead
+        shell: pwsh
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $env:PIE_DEBUG_PROCESS_COUNT = '1'
+          $pieArgs = @('install', 'phpstan/turbo:2.4.0', '-vvv', '--no-interaction', '--skip-enable-extension', '--no-build-tools-check', '--no-system-dependencies-check',
+            '--suppress-download-url-method=composer-default', '--suppress-download-url-method=pre-packaged-source', '--make-parallel-jobs=1')
+          $php = (Get-Command php -CommandType Application | Select-Object -First 1).Source
+          if ($IsWindows) {
+            $pie = (Get-Command pie.bat).Source -replace '\.bat$',''
+            $command = $php
+            $arguments = @($pie) + $pieArgs + "--with-php-path=$php"
+            $env:COMPOSER_ROOT_VERSION = '1.0.0'
+            Get-Command pkg-config | Select-Object -ExpandProperty Source
+            Write-Host "Initial library count: $((pkg-config --list-all | Measure-Object).Count)"
+            if ($env:VARIANT -in 'libdir', 'both') {
+              $env:PKG_CONFIG_LIBDIR = Split-Path $php
+              $env:PKG_CONFIG_PATH = $null
+              Write-Host "Scoped library count: $((pkg-config --list-all | Measure-Object).Count)"
+            }
+            if ($env:VARIANT -in 'path', 'both') {
+              $env:PATH = "$(Split-Path $php);$env:SystemRoot\System32;$env:SystemRoot;$env:ProgramFiles\7-Zip"
+            }
+          } else {
+            $pie = (Get-Command pie).Source
+            $command = 'sudo'
+            $arguments = @("COMPOSER_HOME=$HOME/.composer","PIE_DEBUG_PROCESS_COUNT=1")
+            if ($env:VARIANT -eq 'version') { $arguments += "COMPOSER_ROOT_VERSION=1.0.0" }
+            $arguments += @($php, $pie) + $pieArgs + "--with-php-config=$((Get-Command php-config).Source)"
+          }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          & $command @arguments 2>&1 | ForEach-Object {
+            if ("$_" -match 'Processes started:|ms avg\)|Target PHP installation:|Found package:|Found prebuilt archive:|Extracted phpstan|Copied DLL|Install complete:|enabling was skipped|Executing command.*(git|svn|fossil|hg)|Downloading https://(repo.packagist.org|api.github.com/repos/phpstan)|^Reading .*pie.json') {
+              Write-Host ("{0,7} ms  {1}" -f $timer.ElapsedMilliseconds, "$_")
+            }
+          }
+          if ($LASTEXITCODE -ne 0) { throw "PIE failed" }
+          Write-Host "PIE exit at $($timer.ElapsedMilliseconds) ms"
+          if ($IsWindows) {
+            Enable-PhpExtension -Extension phpstan_turbo -Path (Split-Path $php)
+            Write-Host "Enable at $($timer.ElapsedMilliseconds) ms"
+            php --ri phpstan_turbo
+          } else {
+            php -d extension=phpstan_turbo.so --ri phpstan_turbo
+          }
