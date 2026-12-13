@@ -1,0 +1,50 @@
+name: PHP 8.1 local curl vs tail, serial and Perl
+on:
+  push:
+    branches: [test/php81-curl-ranges-20261213]
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Cold ${{ matrix.sample }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3, 4, 5, 6, 7, 8]
+        runner: [macos-26, macos-26-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Record preinstalled dependencies
+        run: |
+          case '${{ matrix.runner }}' in
+            macos-26) test "$(uname -m)" = arm64 ;;
+            macos-26-intel) test "$(uname -m)" = x86_64 ;;
+          esac
+          prefix=$(brew --prefix)
+          for name in icu4c@79 aspell; do
+            echo "$name $(readlink "$prefix/opt/$name" || echo missing)"
+          done
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.1'
+        env:
+          BASH_ENV: ${{ github.workspace }}/measure.sh
+          READER: curl
+          PHP_DARWIN_CACHE_ONLY: 'true'
+          PHP_DARWIN_REQUIRE_CACHE: 'true'
+          PHP_DARWIN_SOURCE_CACHE_READ_ONLY: 'true'
+      - name: Validate PHP and measure all four readers with identical inputs
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/measure.log"
+          grep -q '^INSTALLER_OK' "$RUNNER_TEMP/measure.log"
+          grep -q '^LOCAL_RANGE [1-9][0-9][0-9]*-' "$RUNNER_TEMP/measure.log"
+          php -v
+          php -m
+          php -r 'exit(PHP_VERSION === "8.1.34" && !PHP_DEBUG && !PHP_ZTS ? 0 : 1);'
+          python3 replay.py '${{ matrix.sample }}'
