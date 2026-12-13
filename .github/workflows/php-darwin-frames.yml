@@ -1,0 +1,52 @@
+name: Repeat stable PHP cold installs with scheduled inputs
+on:
+  push:
+    branches: [test/php-darwin-curl-timings-20261213]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scheduled-inputs:
+    name: Stock v2 / macos-latest / ${{ matrix.php }} / ${{ matrix.sample }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        sample: [2, 3]
+        php: ['5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+    steps:
+      - name: Require a cached install without a source fallback
+        run: |
+          test "$(uname -m)" = arm64
+          cat > "$RUNNER_TEMP/cache-only.sh" <<'BASH'
+          bash() {
+            if [ "${repo:-}" = php-darwin ] && [ "${1:-}" = /tmp/install.sh ]; then
+              command bash "$@" || exit 1
+              touch "$RUNNER_TEMP/cache-used"
+            else
+              command bash "$@"
+            fi
+          }
+          if [[ "$0" == */scripts/run.sh ]]; then
+            brew() {
+              case "${1:-}" in install|reinstall|upgrade) exit 1 ;; esac
+              command brew "$@"
+            }
+          fi
+          BASH
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ matrix.php }}
+          ini-file: production
+        env:
+          BASH_ENV: ${{ runner.temp }}/cache-only.sh
+      - name: Validate installed PHP
+        run: |
+          test -f "$RUNNER_TEMP/cache-used"
+          php -v
+          php -r 'exit(PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION === "${{ matrix.php }}" ? 0 : 1);'
