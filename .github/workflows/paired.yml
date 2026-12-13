@@ -1,0 +1,75 @@
+name: Paired PHP Darwin extraction and planning benchmarks
+on:
+  push:
+    branches: [test/php-darwin-isolated-20261213]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repackage:
+    name: Linux verified repackage / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/php-darwin
+          ref: 7f3c9585147df95477cde63edbb026b737c025cd
+          path: tools
+          persist-credentials: false
+      - name: Repackage identical inputs, verify every member and record splits
+        run: |
+          python3 prepare.py '${{ matrix.arch }}'
+          cd kit
+          sha256sum ./*.sh ./*.tar.zst proof.json > SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: kit-${{ matrix.arch }}
+          path: kit/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  compare:
+    needs: repackage
+    name: Paired replay / ${{ matrix.host.arch }} / ${{ matrix.sample }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {runner: macos-26, arch: arm64}
+          - {runner: macos-26-intel, arch: x86_64}
+        sample: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ${{ matrix.host.runner }}
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kit-${{ matrix.host.arch }}
+          path: kit
+      - name: Check kit, compare identical inputs and require matching results
+        run: |
+          test "$(uname -m)" = '${{ matrix.host.arch }}'
+          (cd kit && shasum -a 256 -c SHA256SUMS)
+          python3 replay.py '${{ matrix.sample }}'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: paired-${{ matrix.host.arch }}-${{ matrix.sample }}
+          path: |
+            observations.json
+            kit/proof.json
+          if-no-files-found: error
