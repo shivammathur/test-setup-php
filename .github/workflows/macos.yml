@@ -1,0 +1,94 @@
+name: Compare build selection with matching Homebrew patch versions
+on: push
+permissions:
+  contents: read
+env:
+  update: true
+  fail-fast: 'true'
+jobs:
+  release:
+    name: release PHP ${{ matrix.php }}
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Request zts
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+        env:
+          phpts: zts
+      - name: Inspect zts
+        run: |
+          php -v
+          php-config --extension-dir
+          php -r 'echo "PHP_ZTS = ", (int)PHP_ZTS, PHP_EOL;'
+      - name: Request nts
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+        env:
+          phpts: nts
+      - name: Inspect nts
+        run: |
+          php -v
+          php-config --extension-dir
+          php -r 'echo "PHP_ZTS = ", (int)PHP_ZTS, PHP_EOL;'
+      - name: Compare Homebrew formula lookup modes
+        env:
+          PHP_SERIES: ${{ matrix.php }}
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          ls -ld "$(brew --repository)/Library/Taps/homebrew/homebrew-core" || true
+          echo "Formula version with local tap only"
+          HOMEBREW_NO_INSTALL_FROM_API=1 brew info --json "php@$PHP_SERIES" | jq -r '.[].versions.stable' || true
+          echo "Formula version with API"
+          HOMEBREW_DEVELOPER=1 brew info --json "php@$PHP_SERIES" | jq -r '.[].versions.stable' || true
+  develop:
+    name: develop PHP ${{ matrix.php }}
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Request zts
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+        env:
+          phpts: zts
+      - name: Inspect zts
+        run: |
+          php -v
+          php-config --extension-dir
+          php -r 'echo "PHP_ZTS = ", (int)PHP_ZTS, PHP_EOL;'
+      - name: Request nts
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+        env:
+          phpts: nts
+      - name: Inspect nts
+        run: |
+          php -v
+          php-config --extension-dir
+          php -r 'echo "PHP_ZTS = ", (int)PHP_ZTS, PHP_EOL;'
+      - name: Compare Homebrew formula lookup modes
+        env:
+          PHP_SERIES: ${{ matrix.php }}
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          ls -ld "$(brew --repository)/Library/Taps/homebrew/homebrew-core" || true
+          echo "Formula version with local tap only"
+          HOMEBREW_NO_INSTALL_FROM_API=1 brew info --json "php@$PHP_SERIES" | jq -r '.[].versions.stable' || true
+          echo "Formula version with API"
+          HOMEBREW_DEVELOPER=1 brew info --json "php@$PHP_SERIES" | jq -r '.[].versions.stable' || true
