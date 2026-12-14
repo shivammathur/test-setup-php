@@ -1,0 +1,114 @@
+name: Verify IBM Db2 library path preservation
+on: push
+permissions:
+  contents: read
+jobs:
+  ibm:
+    name: macOS - ${{ matrix.name }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ibm_db2
+            extensions: ibm_db2
+            path: '/tmp/workflow-one:/tmp/workflow-two'
+          - name: pdo_ibm
+            extensions: pdo_ibm
+            path: '/tmp/workflow-one:/tmp/workflow-two'
+          - name: both repeated
+            extensions: ibm_db2, pdo_ibm
+            path: '/tmp/one space:/opt/ibm/clidriver/lib64'
+          - name: already present
+            extensions: pdo_ibm, ibm_db2
+            path: '/tmp/before:/opt/ibm/clidriver/lib:/tmp/after'
+          - name: empty
+            extensions: ibm_db2, pdo_ibm
+            path: ''
+    env:
+      update: 'false'
+      fail-fast: 'true'
+      ORIGINAL_PATH: ${{ matrix.path }}
+      DYLD_LIBRARY_PATH: ${{ matrix.path }}
+      CHECK_EXTENSIONS: ${{ matrix.extensions }}
+    steps:
+      - name: Prepare path and module assertions
+        shell: node {0}
+        run: |
+          const fs = require('node:fs')
+          const assert = require('node:assert/strict')
+          assert.equal(process.env.DYLD_LIBRARY_PATH || '', process.env.ORIGINAL_PATH || '')
+          assert.equal(fs.existsSync('/opt/ibm/clidriver/lib/libdb2.dylib'), false)
+          fs.writeFileSync('verify.cjs', String.raw`
+            const assert = require('node:assert/strict')
+            const fs = require('node:fs')
+            const {execFileSync} = require('node:child_process')
+            const php = code => execFileSync('php', ['-r', code], {encoding:'utf8'}).trim()
+            const ibm = '/opt/ibm/clidriver/lib'
+            const original = process.env.ORIGINAL_PATH || ''
+            const parts = original ? original.split(':') : []
+            if (!parts.includes(ibm)) parts.unshift(ibm)
+            const expected = parts.join(':')
+            const actual = process.env.DYLD_LIBRARY_PATH
+            const phase = process.argv[2]
+            console.log(phase, 'expected', expected, 'actual', actual)
+            assert.equal(actual, expected)
+            assert.equal(actual.split(':').filter(s => s === ibm).length, 1)
+            assert.equal(process.env.RUNNER_PATH_VALUE, expected)
+            assert.equal(php('echo getenv("DYLD_LIBRARY_PATH");'), expected)
+            const files = [ibm + '/libdb2.dylib']
+            for (const ext of process.env.CHECK_EXTENSIONS.split(', ')) {
+              const loaded = php('echo (int)extension_loaded("' + ext + '");')
+              console.log(ext, 'loaded', loaded)
+              assert.equal(loaded, '1')
+              files.push(php('echo ini_get("extension_dir");') + '/' + ext + '.so')
+            }
+            const times = JSON.stringify(files.map(file => [file,fs.statSync(file).mtimeMs]))
+            console.log(phase, times)
+            if (phase === 'fresh') fs.writeFileSync('mtimes', times)
+            else assert.equal(times, fs.readFileSync('mtimes', 'utf8'))
+          `)
+      - name: Setup PHP - fresh
+        uses: shivammathur/setup-php@5d47c943a806c2ce7f92ba17a59233a2712cebb5
+        with:
+          php-version: '8.4'
+          extensions: ${{ matrix.extensions }}
+          tools: none
+      - name: Assert path and extension state - fresh
+        shell: node {0}
+        env:
+          RUNNER_PATH_VALUE: ${{ env.DYLD_LIBRARY_PATH }}
+        run: |
+          process.argv[2] = 'fresh'
+          require(process.cwd() + '/verify.cjs')
+      - name: Restore original workflow path before reusing the cached extensions
+        shell: node {0}
+        run: |
+          require('node:fs').appendFileSync(process.env.GITHUB_ENV, 'DYLD_LIBRARY_PATH=' + (process.env.ORIGINAL_PATH || '') + '\n')
+      - name: Setup PHP - cached
+        uses: shivammathur/setup-php@5d47c943a806c2ce7f92ba17a59233a2712cebb5
+        with:
+          php-version: '8.4'
+          extensions: ${{ matrix.extensions }}
+          tools: none
+      - name: Assert path and extension state - cached
+        shell: node {0}
+        env:
+          RUNNER_PATH_VALUE: ${{ env.DYLD_LIBRARY_PATH }}
+        run: |
+          process.argv[2] = 'cached'
+          require(process.cwd() + '/verify.cjs')
+      - name: Setup PHP - repeated
+        uses: shivammathur/setup-php@5d47c943a806c2ce7f92ba17a59233a2712cebb5
+        with:
+          php-version: '8.4'
+          extensions: ${{ matrix.extensions }}
+          tools: none
+      - name: Assert path and extension state - repeated
+        shell: node {0}
+        env:
+          RUNNER_PATH_VALUE: ${{ env.DYLD_LIBRARY_PATH }}
+        run: |
+          process.argv[2] = 'repeated'
+          require(process.cwd() + '/verify.cjs')
