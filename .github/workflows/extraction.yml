@@ -1,0 +1,47 @@
+name: PHP Darwin ICU 79 extraction
+on:
+  push:
+    branches: [test/php-darwin-icu79-readers-20261214]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    name: Split / ${{ matrix.php }} / ${{ matrix.host.arch }} / ${{ matrix.sample }}
+    runs-on: ${{ matrix.host.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3, 4, 5, 6]
+        php: ['8.7']
+        host:
+          - {runner: macos-15, arch: arm64}
+          - {runner: macos-15-intel, arch: x86_64}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: kit-${{ matrix.php }}-${{ matrix.host.arch }}
+          path: kit
+          run-id: 49223056968
+          github-token: ${{ github.token }}
+      - name: Replay balanced orders and compare every resulting tree
+        run: |
+          test "$(uname -m)" = '${{ matrix.host.arch }}'
+          tar --version
+          zstd --version
+          (cd kit && shasum -a 256 -c SHA256SUMS)
+          python3 extract.py '${{ matrix.sample }}'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: extraction-${{ matrix.php }}-${{ matrix.host.arch }}-${{ matrix.sample }}
+          path: |
+            observations.json
+            kit/proof.json
+          if-no-files-found: error
