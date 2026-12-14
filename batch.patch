@@ -1,0 +1,116 @@
+--- a/scripts/installer/install-extensions.cjs
++++ b/scripts/installer/install-extensions.cjs
+@@ -277,7 +277,7 @@
+     child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Installing ${name} failed (${code})`)));
+   });
+ }
+-function enableInstalled(directory, name, scanDirectory, { php = 'php', environmentFile = process.env.GITHUB_ENV } = {}) {
++function installedEnvironment(directory, name) {
+   const entry = readEntry(directory, name);
+   const prefix = platforms[entry.architecture].brew_prefix;
+   const destination = path.join(prefix, 'var/php-darwin/extensions', entry.sha256);
+@@ -287,18 +287,32 @@
+     throw new Error('Installed extension metadata changed');
+   }
+   const environment = packEnvironment(installedMetadata, destination);
+-  const env = { ...process.env, ...environment };
+-  configureModules(packs[name].map(module => ({ ...extensions[module], type: 'extension' })), scanDirectory, {
+-    php, env, legacy: `zz-php-darwin-${name}.ini`, after: () => {
+-      // Actions imports this for following steps. Standalone users can source the
+-      // persistent environment file; no shell startup file or service is changed.
+-      if (Object.keys(environment).length) {
+-        const exports = Object.entries(environment).map(([variable, value]) => `export ${variable}='${value.replaceAll("'", "'\\''")}'\n`).join('');
++  return { environment, destination };
++}
++function enableInstalled(directory, name, scanDirectory, options) {
++  enableTogether(directory, [name], scanDirectory, options);
++}
++function enableTogether(directory, names, scanDirectory, { php = 'php', environmentFile = process.env.GITHUB_ENV } = {}) {
++  const installed = names.map(name => installedEnvironment(directory, name));
++  const environment = {};
++  for (const pack of installed) {
++    for (const [key, value] of Object.entries(pack.environment)) {
++      if (Object.hasOwn(environment, key) && environment[key] !== value) throw new Error('Conflicting extension environments');
++      environment[key] = value;
++    }
++  }
++  const modules = [...new Set(names.flatMap(name => packs[name]))];
++  configureModules(modules.map(module => ({ ...extensions[module], type: 'extension' })), scanDirectory, {
++    php, env: { ...process.env, ...environment }, legacy: names.map(name => `zz-php-darwin-${name}.ini`), after: () => {
++      // Publish only once, after every module loaded and all private files were written.
++      for (const { environment: variables, destination } of installed) {
++        if (!Object.keys(variables).length) continue;
++        const exports = Object.entries(variables).map(([variable, value]) => `export ${variable}='${value.replaceAll("'", "'\\''")}'\n`).join('');
+         fs.writeFileSync(path.join(destination, 'environment.sh'), exports);
+-        if (environmentFile) fs.appendFileSync(environmentFile,
+-          Object.entries(environment).map(([variable, value]) => `${variable}=${value}\n`).join(''));
+-        else console.log(`Extension environment: ${path.join(destination, 'environment.sh')}`);
++        if (!environmentFile) console.log(`Extension environment: ${path.join(destination, 'environment.sh')}`);
+       }
++      if (environmentFile && Object.keys(environment).length) fs.appendFileSync(environmentFile,
++        Object.entries(environment).map(([variable, value]) => `${variable}=${value}\n`).join(''));
+     }
+   });
+ }
+@@ -321,7 +335,7 @@
+     const stat = fs.lstatSync(ini);
+     if (!stat.isFile()) throw new Error('Unsafe optional extension configuration');
+     const content = fs.readFileSync(ini, 'utf8');
+-    if (file === legacy && !content.startsWith(marker)) throw new Error('Refusing to replace an existing extension configuration');
++    if ([legacy].flat().includes(file) && !content.startsWith(marker)) throw new Error('Refusing to replace an existing extension configuration');
+     previous.set(ini, { content, mode: stat.mode & 0o777 });
+   }
+   const written = [];
+@@ -351,7 +365,7 @@
+     throw error;
+   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+ }
+-async function activate(directory, base, scanDirectory, { installPack = installDownloaded, enablePack = enableInstalled } = {}) {
++async function activate(directory, base, scanDirectory, { installPack = installDownloaded, enablePack = enableInstalled, enableBatch = enablePack === enableInstalled ? enableTogether : null } = {}) {
+   validateContext(base);
+   const prefix = platforms[base.architecture].brew_prefix;
+   const config = base.php_version + (base.build === 'debug' ? '-debug' : '') + (base.thread_safety === 'zts' ? '-zts' : '');
+@@ -372,16 +386,26 @@
+     for (const module of packs[name]) pending.set(module, installation);
+     return installation;
+   }));
+-  const enabled = [];
+-  // Enable after all independent installations finish, so PHP never reads a
+-  // half-written configuration or loads a serializer before it is installed.
++  const ready = [];
+   for (const [index, result] of installed.entries()) {
+-    try {
+-      if (result.status === 'rejected') throw result.reason;
+-      await enablePack(directory, result.value, scanDirectory);
+-      enabled.push(result.value);
++    if (result.status === 'fulfilled') ready.push(result.value);
++    else console.warn(`Extension cache ${names[index]} unavailable; caller fallback remains available: ${result.reason.message}`);
++  }
++  // configureModules restores the old INIs on failure. Retry individually
++  // to retain the same partial success behavior as single-pack installs.
++  if (enableBatch && ready.length > 1) {
++    try {
++      await enableBatch(directory, ready, scanDirectory);
++      return ready;
++    } catch { /* isolate the failing pack below */ }
++  }
++  const enabled = [];
++  for (const name of ready) {
++    try {
++      await enablePack(directory, name, scanDirectory);
++      enabled.push(name);
+     } catch (error) {
+-      console.warn(`Extension cache ${names[index]} unavailable; caller fallback remains available: ${error.message}`);
++      console.warn(`Extension cache ${name} unavailable; caller fallback remains available: ${error.message}`);
+     }
+   }
+   return enabled;
+@@ -611,7 +635,7 @@
+   }
+ }
+ module.exports = { packs, supportsPack, extensions, extensionFormula, extensionIni, standaloneSource, prefetchSource, origins, archiveOrigins, command, digest, safePath, key, validateContext, validateEntry, phpApi,
+-  selectRequested, requestedPacks, phpReleaseMatches, validateBase, activate, activateCached, configureModules, enableInstalled, download, prefetch, runtimeContext, inspectTree, packEnvironment, relocateResources, prepareArchive, movePrepared, install };
++  selectRequested, requestedPacks, phpReleaseMatches, validateBase, activate, activateCached, configureModules, enableInstalled, enableTogether, download, prefetch, runtimeContext, inspectTree, packEnvironment, relocateResources, prepareArchive, movePrepared, install };
+ if (require.main === module) (async () => {
+   const [mode, directory, ...args] = process.argv.slice(2);
+   if (mode === 'standalone' && !directory) return process.stdout.write(standaloneSource());

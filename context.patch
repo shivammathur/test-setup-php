@@ -1,0 +1,69 @@
+--- a/scripts/installer/install-extensions.cjs
++++ b/scripts/installer/install-extensions.cjs
+@@ -270,9 +270,14 @@
+     throw new Error('Extension cache does not match the installed PHP release/source');
+   }
+ }
+-function installDownloaded(directory, name) {
++function installedRuntime(phpConfig = 'php-config') {
++  return { ...runtimeContext(phpConfig), macos: Number(command('sw_vers', ['-productVersion']).split('.')[0]) };
++}
++function installDownloaded(directory, name, runtime) {
+   return new Promise((resolve, reject) => {
+-    const child = spawn(process.execPath, [__filename, 'install', directory, name], { stdio: 'inherit' });
++    const child = spawn(process.execPath, [__filename, runtime ? 'install-worker' : 'install', directory, name],
++      { stdio: runtime ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit' });
++    if (runtime) child.send(runtime, error => { if (error) reject(error); });
+     child.once('error', reject);
+     child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Installing ${name} failed (${code})`)));
+   });
+@@ -359,6 +364,9 @@
+   const names = requestedPacks(directory);
+   // Packs sharing serializers also share module/header destinations. Serialize
+   // those transactions while continuing to install independent packs in parallel.
++  // Probe the active PHP once for the group. Never take the installed
++  // runtime from a pack manifest or a previously staged file.
++  const runtime = names.length > 1 && installPack === installDownloaded ? installedRuntime() : undefined;
+   const pending = new Map();
+   const installed = await Promise.allSettled(names.map(name => {
+     const predecessors = [...new Set(packs[name].map(module => pending.get(module)).filter(Boolean))];
+@@ -366,7 +374,7 @@
+       await Promise.allSettled(predecessors);
+       const entry = readEntry(directory, name);
+       validateBase(entry, base);
+-      await installPack(directory, name);
++      await installPack(directory, name, runtime);
+       return name;
+     })();
+     for (const module of packs[name]) pending.set(module, installation);
+@@ -524,13 +532,12 @@
+   const actual = version(installed);
+   return /^[0-9][0-9A-Za-z.+_-]*$/.test(actual) && actual === version(packaged);
+ }
+-function install(directory, name, { phpConfig = 'php-config', php = 'php' } = {}) {
++function install(directory, name, { phpConfig = 'php-config', php = 'php', actual = installedRuntime(phpConfig) } = {}) {
+   const entry = readEntry(directory, name);
+-  const actual = runtimeContext(phpConfig, php);
+   if (entry.name !== name || !['php_version', 'build', 'thread_safety', 'architecture', 'php_api'].every(field => actual[field] === entry[field])) {
+     throw new Error('Extension cache does not match installed PHP');
+   }
+-  if (Number(command('sw_vers', ['-productVersion']).split('.')[0]) < entry.minimum_macos) throw new Error('Extension cache requires newer macOS');
++  if (!Number.isInteger(actual.macos) || actual.macos < entry.minimum_macos) throw new Error('Extension cache requires newer macOS');
+   const prefix = platforms[actual.architecture].brew_prefix;
+   if (!actual.extension_dir.startsWith(prefix + '/') || !fs.statSync(actual.extension_dir).isDirectory()) throw new Error('Invalid PHP extension directory');
+   const stage = path.resolve(directory, `${name}-${entry.sha256}.stage`);
+@@ -630,6 +637,14 @@
+     const [php_version, build, thread_safety, architecture, ...names] = args;
+     await prefetch(directory, { php_version, build, thread_safety, architecture }, names);
+   } else if (mode === 'prepare' && args.length === 1) prepareArchive(directory, args[0]);
++  else if (mode === 'install-worker' && args.length === 1 && process.send) {
++    const actual = await new Promise((resolve, reject) => {
++      process.once('message', resolve);
++      process.once('disconnect', () => reject(new Error('Missing installed PHP context')));
++    });
++    process.disconnect();
++    install(directory, args[0], { actual });
++  }
+   else if (mode === 'install' && args.length === 1) install(directory, args[0]);
+   else throw new Error('Usage: install-extensions.cjs standalone | select|prefetch-requested|activate|prefetch|prepare|install DIRECTORY ...');
+ })().catch(error => { console.error(`php-darwin extensions: ${error.message}`); process.exitCode = 1; });

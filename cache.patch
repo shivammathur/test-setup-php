@@ -1,0 +1,72 @@
+--- a/scripts/installer/install-extensions.cjs
++++ b/scripts/installer/install-extensions.cjs
+@@ -60,7 +60,7 @@
+ const {Readable} = require('node:stream');
+ const hex = /^[a-f0-9]{64}$/;
+ ` + Object.entries(declarations).map(([name, value]) => `const ${name} = ${JSON.stringify(value)};`).join('\n') + '\n' +
+-    [supportsPack, safePath, validateContext, key, validateEntry, archiveOrigins, download, prefetch, selectRequested,
++    [supportsPack, safePath, validateContext, key, validateEntry, archiveOrigins, download, jobCache, fetchPack, prefetch, selectRequested,
+       command, digest, inspectTree, readEntry, verifyArchive, preparedMetadata, prepareArchive, prepareDownloaded].map(fn => fn.toString()).join('\n') + `
+ (async () => {
+   if (process.argv[2] === 'prepare') {
+@@ -175,6 +175,37 @@
+   }
+   throw Object.assign(new Error(`Could not download ${name}: ${lastError.message}`), { retired: missing.size === bases.length });
+ }
++async function jobCache() {
++  const { GITHUB_ACTIONS, RUNNER_TEMP, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_JOB } = process.env;
++  if (GITHUB_ACTIONS !== 'true' || !RUNNER_TEMP || !path.isAbsolute(RUNNER_TEMP) ||
++      !/^\d+$/.test(GITHUB_RUN_ID || '') || !/^\d+$/.test(GITHUB_RUN_ATTEMPT || '') ||
++      !/^[\w-]+$/.test(GITHUB_JOB || '')) return;
++  try {
++    const root = path.join(await fsp.realpath(RUNNER_TEMP), `php-darwin-packs-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}`);
++    await fsp.mkdir(root, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
++    const stat = await fsp.lstat(root);
++    if (stat.isDirectory() && stat.uid === process.getuid() && !(stat.mode & 0o077)) return root;
++  } catch { /* A job cache is optional. */ }
++}
++async function fetchPack(directory, entry, options, cache) {
++  const file = path.join(directory, entry.file);
++  const saved = cache && path.join(cache, entry.sha256);
++  if (saved) {
++    try {
++      const stat = await fsp.lstat(saved);
++      if (stat.isFile() && stat.size === entry.bytes && stat.uid === process.getuid()) {
++        // Copy into private staging before validating. Never extract a shared file.
++        await fsp.copyFile(saved, file, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
++        if (digest(await fsp.readFile(file)) === entry.sha256) return;
++        await fsp.unlink(file);
++      }
++    } catch { /* The verified download below replaces any partial copy. */ }
++  }
++  console.log(`Downloading ${entry.name} cache (${entry.bytes} bytes)`);
++  await download(entry.file, file, { bases: archiveOrigins(entry), ...options, sha256: entry.sha256, bytes: entry.bytes });
++  // Publish atomically; the bootstrap unlinks its staged archive on exit.
++  if (saved) await fsp.link(file, saved).catch(() => {});
++}
+ async function prefetch(directory, context, requested, options = {}) {
+   validateContext(context);
+   if (!requested.length || requested.some(name => !Object.hasOwn(packs, name))) throw new Error('Invalid requested extensions');
+@@ -193,11 +224,11 @@
+     if (candidates.length !== 1) throw new Error(`No unique compatible archive for ${name}`);
+     return validateEntry(candidates[0]);
+   };
++  const cache = await jobCache();
+   const results = await Promise.allSettled(names.map(async name => {
+     let entry = select(manifest, name);
+-    console.log(`Downloading ${name} cache (${entry.bytes} bytes)`);
+     try {
+-      await download(entry.file, path.join(directory, entry.file), { bases: archiveOrigins(entry), ...options, sha256: entry.sha256, bytes: entry.bytes });
++      await fetchPack(directory, entry, options, cache);
+     } catch (error) {
+       if (!error.retired) throw error;
+       // Publication can retire the archive after this install read its manifest.
+@@ -209,7 +240,7 @@
+       const replacement = select(await refreshed, name);
+       if (replacement.file === entry.file) throw error;
+       entry = replacement;
+-      await download(entry.file, path.join(directory, entry.file), { bases: archiveOrigins(entry), ...options, sha256: entry.sha256, bytes: entry.bytes });
++      await fetchPack(directory, entry, options, cache);
+     }
+     await fsp.writeFile(path.join(directory, `${name}.json`), JSON.stringify(entry));
+     try {

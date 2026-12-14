@@ -1,0 +1,37 @@
+name: PHP 8.7 isolated installer and extension replay inputs
+on:
+  push:
+    branches: [test/php-darwin-87-inputs-20261214]
+permissions:
+  contents: read
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/php-darwin
+          ref: 738f78248a3f05394f0f31f51b1a4760729fde4d
+          persist-credentials: false
+          path: tools
+      - name: Verify inputs and prepare offline comparisons
+        run: |
+          python3 kit.py '${{ matrix.arch }}'
+          cd kit
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > ../SHA256SUMS
+          mv ../SHA256SUMS .
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: inputs-${{ matrix.arch }}
+          path: kit/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
