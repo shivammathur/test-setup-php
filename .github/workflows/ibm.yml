@@ -1,0 +1,140 @@
+name: Compare the macOS IBM driver environment
+on: push
+permissions:
+  contents: read
+env:
+  update: 'false'
+  DYLD_LIBRARY_PATH: /tmp/workflow-one:/tmp/workflow-two
+jobs:
+  release:
+    name: release ${{ matrix.ext }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        ext: [ibm_db2, pdo_ibm]
+    env:
+      CHECK_EXT: ${{ matrix.ext }}
+    steps:
+      - name: Inspect job environment
+        shell: node {0}
+        run: |
+          console.log('Initial path', process.env.DYLD_LIBRARY_PATH)
+          console.log('Initial driver exists', require('fs').existsSync('/opt/ibm/clidriver/lib/libdb2.dylib'))
+      - name: Run first installation
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: ${{ matrix.ext }}
+          tools: none
+      - name: Verify first environment and PHP module
+        shell: node {0}
+        env:
+          RUNNER_PATH_VALUE: ${{ env.DYLD_LIBRARY_PATH }}
+        run: |
+          const fs = require('fs')
+          const {execFileSync} = require('child_process')
+          const php = code => execFileSync('php', ['-r', code], {encoding:'utf8'}).trim()
+          const file = php('echo ini_get("extension_dir");') + '/' + process.env.CHECK_EXT + '.so'
+          console.log('first runner', process.env.RUNNER_PATH_VALUE)
+          console.log('first process', process.env.DYLD_LIBRARY_PATH)
+          console.log('first PHP', php('echo getenv("DYLD_LIBRARY_PATH");'))
+          console.log('first loaded', php('echo (int)extension_loaded(getenv("CHECK_EXT"));'))
+          console.log('first driver exists', fs.existsSync('/opt/ibm/clidriver/lib/libdb2.dylib'))
+          console.log('first extension file', file, fs.existsSync(file) ? fs.statSync(file).mtimeMs : 'missing')
+      - name: Restore workflow library directories
+        shell: node {0}
+        run: |
+          require('fs').appendFileSync(process.env.GITHUB_ENV, 'DYLD_LIBRARY_PATH=/tmp/workflow-one:/tmp/workflow-two\n')
+      - name: Verify the workflow path before cached setup
+        shell: node {0}
+        run: |
+          console.log('Before cache', process.env.DYLD_LIBRARY_PATH)
+      - name: Run cached installation
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: ${{ matrix.ext }}
+          tools: none
+      - name: Verify cached environment and PHP module
+        shell: node {0}
+        env:
+          RUNNER_PATH_VALUE: ${{ env.DYLD_LIBRARY_PATH }}
+        run: |
+          const fs = require('fs')
+          const {execFileSync} = require('child_process')
+          const php = code => execFileSync('php', ['-r', code], {encoding:'utf8'}).trim()
+          const file = php('echo ini_get("extension_dir");') + '/' + process.env.CHECK_EXT + '.so'
+          console.log('cached runner', process.env.RUNNER_PATH_VALUE)
+          console.log('cached process', process.env.DYLD_LIBRARY_PATH)
+          console.log('cached PHP', php('echo getenv("DYLD_LIBRARY_PATH");'))
+          console.log('cached loaded', php('echo (int)extension_loaded(getenv("CHECK_EXT"));'))
+          console.log('cached driver exists', fs.existsSync('/opt/ibm/clidriver/lib/libdb2.dylib'))
+          console.log('cached extension file', file, fs.existsSync(file) ? fs.statSync(file).mtimeMs : 'missing')
+  develop:
+    name: develop ${{ matrix.ext }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        ext: [ibm_db2, pdo_ibm]
+    env:
+      CHECK_EXT: ${{ matrix.ext }}
+    steps:
+      - name: Inspect job environment
+        shell: node {0}
+        run: |
+          console.log('Initial path', process.env.DYLD_LIBRARY_PATH)
+          console.log('Initial driver exists', require('fs').existsSync('/opt/ibm/clidriver/lib/libdb2.dylib'))
+      - name: Run first installation
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: '8.4'
+          extensions: ${{ matrix.ext }}
+          tools: none
+      - name: Verify first environment and PHP module
+        shell: node {0}
+        env:
+          RUNNER_PATH_VALUE: ${{ env.DYLD_LIBRARY_PATH }}
+        run: |
+          const fs = require('fs')
+          const {execFileSync} = require('child_process')
+          const php = code => execFileSync('php', ['-r', code], {encoding:'utf8'}).trim()
+          const file = php('echo ini_get("extension_dir");') + '/' + process.env.CHECK_EXT + '.so'
+          console.log('first runner', process.env.RUNNER_PATH_VALUE)
+          console.log('first process', process.env.DYLD_LIBRARY_PATH)
+          console.log('first PHP', php('echo getenv("DYLD_LIBRARY_PATH");'))
+          console.log('first loaded', php('echo (int)extension_loaded(getenv("CHECK_EXT"));'))
+          console.log('first driver exists', fs.existsSync('/opt/ibm/clidriver/lib/libdb2.dylib'))
+          console.log('first extension file', file, fs.existsSync(file) ? fs.statSync(file).mtimeMs : 'missing')
+      - name: Restore workflow library directories
+        shell: node {0}
+        run: |
+          require('fs').appendFileSync(process.env.GITHUB_ENV, 'DYLD_LIBRARY_PATH=/tmp/workflow-one:/tmp/workflow-two\n')
+      - name: Verify the workflow path before cached setup
+        shell: node {0}
+        run: |
+          console.log('Before cache', process.env.DYLD_LIBRARY_PATH)
+      - name: Run cached installation
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: '8.4'
+          extensions: ${{ matrix.ext }}
+          tools: none
+      - name: Verify cached environment and PHP module
+        shell: node {0}
+        env:
+          RUNNER_PATH_VALUE: ${{ env.DYLD_LIBRARY_PATH }}
+        run: |
+          const fs = require('fs')
+          const {execFileSync} = require('child_process')
+          const php = code => execFileSync('php', ['-r', code], {encoding:'utf8'}).trim()
+          const file = php('echo ini_get("extension_dir");') + '/' + process.env.CHECK_EXT + '.so'
+          console.log('cached runner', process.env.RUNNER_PATH_VALUE)
+          console.log('cached process', process.env.DYLD_LIBRARY_PATH)
+          console.log('cached PHP', php('echo getenv("DYLD_LIBRARY_PATH");'))
+          console.log('cached loaded', php('echo (int)extension_loaded(getenv("CHECK_EXT"));'))
+          console.log('cached driver exists', fs.existsSync('/opt/ibm/clidriver/lib/libdb2.dylib'))
+          console.log('cached extension file', file, fs.existsSync(file) ? fs.statSync(file).mtimeMs : 'missing')
