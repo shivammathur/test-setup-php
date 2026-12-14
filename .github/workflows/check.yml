@@ -1,0 +1,70 @@
+name: Validate PHP 8.6 Turbo API and macOS build detection
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  php86:
+    name: ${{ matrix.os }} ${{ matrix.mode }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+        mode: [baseline, phpstan-2.3.5, phpstan-2.3.6]
+    steps:
+      - name: Setup 2.40.0
+        if: matrix.mode == 'baseline'
+        id: baseline
+        continue-on-error: true
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.6'
+          tools: phpstan:2.3.5
+      - name: Setup develop
+        if: matrix.mode != 'baseline'
+        id: develop
+        continue-on-error: true
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: '8.6'
+          tools: ${{ matrix.mode == 'phpstan-2.3.5' && 'phpstan:2.3.5' || 'phpstan:2.3.6' }}
+      - name: Check versions, loaded extensions and actual analysis
+        shell: bash
+        env:
+          STATUS: ${{ matrix.mode == 'baseline' && steps.baseline.outcome || steps.develop.outcome }}
+        run: |
+          echo "Install outcome $STATUS"
+          if [[ "$RUNNER_OS" == Windows ]]; then export PATH="/c/tools/php:/c/tools/bin:$PATH"; fi
+          php -v || true
+          php -r 'echo "Turbo loaded ",(int)extension_loaded("phpstan_turbo"),PHP_EOL;' || true
+          phpstan -V || true
+          echo '<?php echo 42;' > example.php
+          status=0
+          phpstan analyse --no-progress --no-ansi --level=max example.php || status=$?
+          echo "Analysis status $status"
+  macos:
+    name: Baseline macOS zts to nts
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - name: Initial ZTS
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.4.0
+        env:
+          phpts: zts
+          update: true
+      - run: php -v
+      - name: Request NTS
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.4.0
+        env:
+          phpts: nts
+          update: true
+      - run: php -v
