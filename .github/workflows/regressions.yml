@@ -1,0 +1,168 @@
+name: Verify PHPStan, PHP build switches and Sury recovery
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+
+jobs:
+  tools:
+    name: ${{ matrix.os }} - ${{ matrix.scenario }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        scenario: [old-pin, previous-old, compatible-pin, previous-compatible, checksum-pin]
+    steps:
+      - name: Install PIE in a previous setup
+        if: startsWith(matrix.scenario, 'previous-')
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: '8.4'
+          tools: ${{ matrix.scenario == 'previous-old' && 'pie:1.4.12' || 'pie:1.5.0' }}
+      - name: Install PHPStan with a pinned or implicit PIE
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: '8.4'
+          tools: >-
+            ${{ matrix.scenario == 'old-pin' && 'pie:1.4.12, phpstan:2.4.0'
+            || matrix.scenario == 'checksum-pin' && 'phpstan:2.4.0, pie:1.4.12@sha256:f1d1bb9b6e630e2fd30680af2b01bc207548e4eac8c754be8c1e17fc1fc3d402'
+            || matrix.scenario == 'compatible-pin' && 'phpstan:2.4.0, pie:1.5.0'
+            || 'phpstan:2.4.0' }}
+      - name: Assert PIE, Turbo and analysis
+        shell: bash
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -eo pipefail
+          phpstan -V | grep -F '2.4.0'
+          output=$(pie -V)
+          echo "$output"
+          expected=1
+          case "$SCENARIO" in
+            old-pin|checksum-pin) grep -F '1.4.12' <<<"$output"; expected=0 ;;
+            compatible-pin|previous-compatible) grep -F '1.5.0' <<<"$output" ;;
+            previous-old) [[ "$output" != *'1.4.12'* ]] ;;
+          esac
+          # shellcheck disable=SC2016
+          php -r '$turbo = (int)extension_loaded("phpstan_turbo"); echo "Turbo loaded = ",$turbo,PHP_EOL; exit((int)($turbo !== (int)$argv[1]));' "$expected"
+          echo '<?php echo 42;' > example.php
+          phpstan analyse --no-progress --no-ansi --level=max example.php
+
+  builds:
+    name: Ubuntu ${{ matrix.first }} to ${{ matrix.second }} ${{ matrix.legacy && 'legacy INI' || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {first: nts, second: zts}
+          - {first: zts, second: nts}
+          - {first: nts, second: asan}
+          - {first: nts, second: zts, legacy: true}
+    steps:
+      - name: Install first build
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.4.0
+        env:
+          phpts: ${{ matrix.first }}
+      - name: Check initial setup
+        env:
+          FIRST: ${{ matrix.first }}
+          LEGACY: ${{ matrix.legacy }}
+        run: |
+          php --ri phpstan_turbo
+          # shellcheck disable=SC2016
+          php -r 'exit((int)((bool)PHP_ZTS !== ($argv[1] === "zts")));' "$FIRST"
+          ini=/etc/php/8.4/mods-available/phpstan_turbo.ini
+          grep -Fx 'extension=phpstan_turbo.so' "$ini"
+          if [[ "$LEGACY" = true ]]; then
+            sudo sed -i "s|^extension=.*|extension=$(php-config --extension-dir)/phpstan_turbo.so|" "$ini"
+            cat "$ini"
+          fi
+      - name: Switch build
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.4.0
+        env:
+          phpts: ${{ matrix.second == 'zts' && 'zts' || 'nts' }}
+          asan: ${{ matrix.second == 'asan' }}
+      - name: Check final build, startup, Turbo and analysis
+        env:
+          SECOND: ${{ matrix.second }}
+        run: |
+          php -v 2> startup.log
+          cat startup.log
+          if grep -qi 'PHP Startup' startup.log; then exit 1; fi
+          php-config --extension-dir
+          # shellcheck disable=SC2016
+          php -r 'echo "Turbo loaded = ",(int)extension_loaded("phpstan_turbo")," ZTS = ",(int)PHP_ZTS,PHP_EOL; exit((int)((bool)PHP_ZTS !== ($argv[1] === "zts") || extension_loaded("phpstan_turbo") !== ($argv[1] !== "asan")));' "$SECOND"
+          if [[ "$SECOND" = asan ]]; then
+            [[ "$(php-config --extension-dir)" = *-asan ]]
+          else
+            grep -Fx 'extension=phpstan_turbo.so' /etc/php/8.4/cli/conf.d/*-phpstan_turbo.ini
+          fi
+          phpstan -V | grep -F '2.4.0'
+          echo '<?php echo 42;' > example.php
+          phpstan analyse --no-progress --no-ansi --level=max example.php
+
+  sury:
+    name: Debian 12 Sury - ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [missing, empty, valid, clean]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 68657fad0771e31aeb73366bb4996da9985b8681
+          persist-credentials: false
+      - name: Verify indexes, candidate and source after repeated setup
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          docker run --rm -i -v "$PWD/src:/src:ro" -e MODE debian:bookworm bash -s <<'BASH'
+          set -e
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends file gpg curl sudo ca-certificates >/tmp/install.log
+          . /etc/os-release
+          . /src/scripts/unix.sh
+          . /src/scripts/tools/ppa.sh
+          runner=self-hosted
+          debug=release
+          key=/usr/share/keyrings/debsuryorg-archive-keyring.gpg
+          curl -fsSL --retry 3 https://packages.sury.org/php/apt.gpg -o "$key"
+          mirror=/etc/apt/setup-php-sury-mirrors.txt
+          case "$MODE" in
+            missing|valid)
+              echo "deb [signed-by=$key] mirror+file:$mirror bookworm main" > "$list_dir/php.list"
+              if [ "$MODE" = valid ]; then echo 'https://packages.sury.org/php/' > "$mirror"; fi ;;
+            empty)
+              touch "$mirror"
+              printf 'Types: deb\nURIs: mirror+file:%s\nSuites: bookworm\nComponents: main\nSigned-By: %s\n' "$mirror" "$key" > "$list_dir/legacy.sources" ;;
+          esac
+          add_ppa ondrej/php
+          add_ppa ondrej/php
+          update_ppa ondrej/php
+          check_ppa ondrej/php
+          cat "$check_lists_file"
+          targets=$(apt-get indextargets --format '$(REPO_URI)' 'Identifier: Packages' | grep -E 'packages\.sury\.org/php|setup-php-sury-mirrors')
+          echo "$targets"
+          if [[ "$MODE" == valid ]]; then
+            [[ "$targets" = "mirror+file:$mirror/" ]]
+          else
+            [[ "$targets" = 'https://packages.sury.org/php/' ]]
+          fi
+          apt-cache policy php8.4-cli | tee /tmp/candidate
+          grep -Eq 'Candidate: [0-9]' /tmp/candidate
+          BASH
