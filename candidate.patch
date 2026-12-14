@@ -1,0 +1,991 @@
+diff --git a/scripts/build/archive_frames.py b/scripts/build/archive_frames.py
+index 4e6609e..2bb0195 100644
+--- a/scripts/build/archive_frames.py
++++ b/scripts/build/archive_frames.py
+@@ -1,4 +1,4 @@
+-"""Build a single tar stream with independently decodable dependency kegs at its end."""
++"""Build one tar stream with independently decodable base and dependency frames."""
+ import hashlib
+ import json
+ import os
+@@ -58,6 +58,23 @@ def member_bytes(name, data, mode, timestamp):
+     return item.tobuf() + data + bytes(-len(data) % 512)
+ 
+ 
++def partition_base(spans, names, formula, links):
++    # Boundaries measured on both architectures. Keep each keg together and
++    # leave prefix links, configuration and the tap in the last partition.
++    anchors = ['Cellar/libpq/', f'Cellar/{formula}/', 'bin/']
++    cuts = [next((i for i, name in enumerate(names) if name.startswith(anchor)), -1)
++            for anchor in anchors]
++    if not 0 < cuts[0] < cuts[1] < cuts[2]:
++        return [spans]
++    boundaries = [0, *cuts, len(names)]
++    groups = list(zip(boundaries, boundaries[1:]))
++    if links:
++        owners = {name: i for i, (start, end) in enumerate(groups) for name in names[start:end]}
++        if any(owners[name] != owners.get(target) for name, target in links):
++            return [spans]
++    return [spans[start:end] for start, end in groups]
++
++
+ def package(raw, metadata_path, prefix, output, threads=2):
+     metadata = json.loads(metadata_path.read_text())
+     metadata_name = 'var/php-darwin/' + metadata['archive'].replace('.tar.zst', '.json')
+@@ -65,6 +82,7 @@ def package(raw, metadata_path, prefix, output, threads=2):
+     by_keg = {keg: i for i, family in enumerate(families) for keg in family}
+     groups = [[] for _ in families] + [[]]
+     seen = set()
++    base_names, base_links = [], []
+ 
+     def group(name):
+         key = '/'.join(name.split('/')[:3])
+@@ -83,6 +101,10 @@ def package(raw, metadata_path, prefix, output, threads=2):
+             key = group(item.name)
+             if key != -1:
+                 seen.add('/'.join(item.name.split('/')[:3]))
++            else:
++                base_names.append(item.name)
++                if item.islnk():
++                    base_links.append((item.name, item.linkname))
+             if item.islnk() and key != group(item.linkname):
+                 raise ValueError(f'Hardlink crosses frame boundary: {item.name}')
+             if item.issparse() or item.isdir():
+@@ -105,16 +127,27 @@ def package(raw, metadata_path, prefix, output, threads=2):
+                     digest.update(chunk)
+                 sha = digest.hexdigest()
+             metadata['frames'].append({'kegs': kegs, 'bytes': frame.stat().st_size, 'sha256': sha})
++        base = partition_base(groups[-1], base_names, metadata['formula'], base_links)
++        # The first frame embeds its own metadata. Record only the other
++        # lengths and calculate the first by subtraction after download.
++        parts = []
++        metadata.pop('base_frames', None)
++        for index, spans in enumerate(base[1:], 1):
++            frame = directory / f'base-{index}'
++            compress(source, spans, frame, not families and index == len(base) - 1, threads=threads)
++            parts.append(frame)
++        if parts:
++            metadata['base_frames'] = [frame.stat().st_size for frame in parts]
+         metadata_path.write_text(json.dumps(metadata, indent=2) + '\n')
+         controller = directory / 'install.sh'
+         subprocess.run([os.getenv('PHP_DARWIN_NODE') or 'node', str(ROOT / 'scripts/installer/generate-install.cjs'),
+                         controller, metadata_path, prefix], cwd=ROOT, check=True)
+         headers = member_bytes(metadata_name, metadata_path.read_bytes(), 0o644, timestamp)
+         headers += member_bytes(CONTROLLER, controller.read_bytes(), 0o755, timestamp)
+-        compress(source, groups[-1], output, not families, headers, threads)
++        compress(source, base[0], output, not parts and not families, headers, threads)
+         with output.open('ab') as dest:
+-            for index in range(len(families)):
+-                with (directory / str(index)).open('rb') as frame:
++            for frame in parts + [directory / str(i) for i in range(len(families))]:
++                with frame.open('rb') as frame:
+                     shutil.copyfileobj(frame, dest)
+         return hashlib.sha256(controller.read_bytes()).hexdigest()
+ 
+diff --git a/scripts/build/archive_records.py b/scripts/build/archive_records.py
+new file mode 100644
+index 0000000..179c6ab
+--- /dev/null
++++ b/scripts/build/archive_records.py
+@@ -0,0 +1,40 @@
++"""Authenticate and compare the original and recompressed tar members."""
++import hashlib
++import subprocess
++import tarfile
++
++
++def digest(file):
++    with open(file, 'rb') as stream:
++        return hashlib.file_digest(stream, 'sha256').hexdigest()
++
++def members(archive):
++    process = subprocess.Popen(['zstd', '-qdc', str(archive)], stdout=subprocess.PIPE)
++    try:
++        with tarfile.open(fileobj=process.stdout, mode='r|') as stream:
++            for member in stream:
++                if member.name.startswith('/') or any(p in ('', '.', '..') for p in member.name.rstrip('/').split('/')):
++                    raise ValueError(f'Unsafe archive member: {member.name}')
++                yield member, stream.extractfile(member) if member.isfile() else None
++        # Tar stops at its end marker, before all block padding has necessarily
++        # left zstd's pipe. Drain it so zstd can verify the complete frame rather
++        # than receiving SIGPIPE when the reader closes early.
++        while process.stdout.read(1024 * 1024):
++            pass
++    finally:
++        process.stdout.close()
++        status = process.wait()
++    if status != 0:
++        raise RuntimeError(f'Incomplete input archive (zstd exited {status})')
++
++def record(member, content):
++    return {**{name: getattr(member, name) for name in ['size', 'mode', 'uid', 'gid', 'uname', 'gname', 'mtime', 'linkname', 'pax_headers']},
++            'type': member.type.hex(), 'sha256': hashlib.sha256(content).hexdigest() if content is not None else None}
++
++def verify_payload(before, after, excluded):
++    before = {key: value for key, value in before.items() if key not in excluded}
++    after = {key: value for key, value in after.items() if key not in excluded}
++    changed = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
++    if changed:
++        raise ValueError(f'Repack changed the runtime payload: {changed[:5]}')
++    return len(before)
+diff --git a/scripts/install.sh b/scripts/install.sh
+index 65e08f3..4987e46 100755
+--- a/scripts/install.sh
++++ b/scripts/install.sh
+@@ -612,7 +612,12 @@ async function prefetch(directory, context, requested, options = {}) {
+     const candidates = manifest.assets.filter(entry => entry.name === name &&
+       Object.entries(context).every(([field, value]) => entry[field] === value));
+     if (candidates.length !== 1) throw new Error(`No unique compatible archive for ${name}`);
+-    return validateEntry(candidates[0]);
++    const entry = validateEntry(candidates[0]);
++    // Clients without the packaged PHP inventory still get the original pack.
++    if (!options.compact || !entry.compact) return entry;
++    const {compact, ...original} = entry;
++    const {file, bytes, sha256, release} = compact;
++    return validateEntry({...original, file, bytes, sha256, release, fallback: original});
+   };
+   const results = await Promise.allSettled(names.map(async name => {
+     let entry = select(manifest, name);
+@@ -661,12 +666,13 @@ function command(program, args, options = {}) {
+   return result.stdout.trim();
+ }
+ function digest(data) { return crypto.createHash('sha256').update(data).digest('hex'); }
+-function inspectTree(root) {
++function inspectTree(root, shared = new Map()) {
+   function walk(directory) {
+     for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
+       const file = path.join(directory, item.name);
+       if (item.isSymbolicLink()) {
+         const target = fs.readlinkSync(file);
++        if (target === shared.get(path.relative(root, file)) && fs.realpathSync(file) === target) continue;
+         if (path.isAbsolute(target) || !path.resolve(path.dirname(file), target).startsWith(root + path.sep) ||
+             !fs.realpathSync(file).startsWith(fs.realpathSync(root) + path.sep)) throw new Error('Unsafe pack symlink');
+       } else if (item.isDirectory()) walk(file);
+@@ -746,6 +752,7 @@ function prepareDownloaded(directory, name) {
+   const names = selectRequested(input);
+   fs.writeFileSync(path.join(directory, 'requested.txt'), names.join('\n'));
+   if (names.length) await prefetch(directory, {php_version, build, thread_safety, architecture}, names, {
++    compact: false,
+     prepare: async (root, name) => {
+       const worker = prepareDownloaded(root, name);
+       workers.add(worker);
+diff --git a/scripts/installer/extract.sh b/scripts/installer/extract.sh
+index 6221315..0778e53 100644
+--- a/scripts/installer/extract.sh
++++ b/scripts/installer/extract.sh
+@@ -18,6 +18,8 @@ extract_inclusions=
+ stat_style=
+ frame_pids=()
+ frames=${6:-}
++base_frame_bytes=${7:-}
++architecture=${8:-}
+ 
+ path_uid() {
+   case "$stat_style" in
+@@ -236,7 +238,8 @@ case "$tar_version" in
+   *bsdtar*)
+     # libarchive scans its patterns for each member. Choose the smaller set of
+     # complete subtrees, keeping both forms literal and rooted at the prefix.
+-    if [ "$(wc -l < "$extract_inclusions")" -lt "$(wc -l < "$extract_exclusions")" ]; then
++    # Each base worker sees only a subset of the requested members.
++    if [ -z "$base_frame_bytes" ] && [ "$(wc -l < "$extract_inclusions")" -lt "$(wc -l < "$extract_exclusions")" ]; then
+       extract_options=(-T "$extract_inclusions")
+     else
+       extract_options=(-X "$extract_exclusions")
+@@ -275,9 +278,9 @@ extract_frame() {
+   [ "${statuses[0]}" -eq 0 ] && [ "${statuses[1]}" -eq 0 ]
+ }
+ 
+-if [[ "$tar_version" == *bsdtar* ]] && [ -n "$frames" ] && supports_ranges; then
+-  # Only whole immutable kegs are split. All prefix links, shared state,
+-  # receipts for other packages and the tap stay in the main stream.
++if [[ "$tar_version" == *bsdtar* ]] && [ -n "$frames$base_frame_bytes" ] && supports_ranges; then
++  base_bytes=$(wc -c < "$archive") || exit 1
++  extract_icu=false
+   if [ "${extract_options[0]}" = -T ]; then
+     # A compact inclusion can name the rack or the full keg. Do not ask
+     # bsdtar to find those records in the base stream.
+@@ -298,9 +301,26 @@ if [[ "$tar_version" == *bsdtar* ]] && [ -n "$frames" ] && supports_ranges; then
+       if grep -Fxq "$keg" "$extract_members"; then needed+=("$keg"); fi
+     done
+     [ "${#needed[@]}" -gt 0 ] || continue
++    if [[ "$kegs" == *Cellar/icu4c* ]]; then extract_icu=true; fi
+     extract_frame "$start" "$length" "${needed[@]}" &
+     frame_pids+=("$!")
+   done <<< "$frames"
++  if [ -n "$base_frame_bytes" ]; then
++    # On ARM with ICU running, two readers for the base avoid contention.
++    # Adjacent zstd frames decode as a single stream, including on old tar.
++    read -r -a sizes <<< "$base_frame_bytes"
++    [ "${#sizes[@]}" -eq 3 ] || exit 1
++    for length in "${sizes[@]}"; do [[ "$length" =~ ^[1-9][0-9]*$ ]] || exit 1; done
++    [ "$base_bytes" -gt "$((sizes[0] + sizes[1] + sizes[2]))" ] || exit 1
++    if [ "$architecture" = arm64 ] && [ "$extract_icu" = true ]; then
++      sizes=("$((sizes[0] + sizes[1]))")
++    fi
++    for length in "${sizes[@]}"; do
++      base_bytes=$((base_bytes - length))
++      extract_frame "$base_bytes" "$length" "${extract_options[@]}" &
++      frame_pids+=("$!")
++    done
++  fi
+   head -c "$base_bytes" "$archive" | extract_base -
+   statuses=("${PIPESTATUS[@]}")
+   extract_status=0
+diff --git a/scripts/installer/generate-install.cjs b/scripts/installer/generate-install.cjs
+index 09e0c28..0753cdc 100644
+--- a/scripts/installer/generate-install.cjs
++++ b/scripts/installer/generate-install.cjs
+@@ -38,7 +38,11 @@ function context(metadata, prefix, metadataSource) {
+   const channel = read('conf/versions').split('\n').map(line => line.trim().split(/\s+/)).find(parts => parts.includes(v))?.[0];
+   if (!['stable', 'nightly'].includes(channel)) throw new Error('Unknown PHP channel');
+   const frames = (metadata.frames || []).slice().reverse().map(frame => [frame.kegs.join(' '), frame.bytes].join('\t')).join('\n');
+-  const values = {dependency_frames: frames, arch: metadata.architecture, expected_prefix: metadata.brew_prefix, minimum_macos: metadata.minimum_macos,
++  const sizes = metadata.base_frames ?? [];
++  if (!Array.isArray(sizes) || ![0, 3].includes(sizes.length) ||
++      sizes.some(size => !Number.isSafeInteger(size) || size <= 0)) throw new Error('Invalid base frame sizes');
++  const values = {dependency_frames: frames, base_frame_bytes: sizes.slice().reverse().join(' '),
++    arch: metadata.architecture, expected_prefix: metadata.brew_prefix, minimum_macos: metadata.minimum_macos,
+     platform_key: metadata.platform_key, current_version: packageConfig.current_version, channel, formula, requested_formula: metadata.requested_formula,
+     config_id: id, asset: metadata.archive, pear_path: metadata.pear_path, internal_metadata_path: `var/php-darwin/${metadata.archive.replace('.tar.zst', '.json')}`,
+     tap: packageConfig.tap, tap_repository: packageConfig.tap_repository, tap_branch: packageConfig.tap_branch, tap_snapshot: metadata.tap_snapshot,
+@@ -91,7 +95,7 @@ function generate({output = path.join(root, 'scripts/install.sh'), metadata, pre
+     names = ['archive-paths', 'package.json', 'platforms.json', 'postinstall-paths', 'variants', 'versions'];
+   } else {
+     content = normalize(read('scripts/installer/bootstrap.sh')).replace('# DOWNLOAD_FUNCTIONS', () => read('scripts/installer/download.sh').replace(/^#!.*\n/, ''));
+-    content = content.replace('# PREFETCH_SOURCE', () => embedded('prefetch', require('./install-extensions.cjs').prefetchSource(), '> "$extension_dir/prefetch.cjs" '));
++    content = content.replace('# PREFETCH_SOURCE', () => embedded('prefetch', require('./install-extensions.cjs').prefetchSource(Boolean(manifest)), '> "$extension_dir/prefetch.cjs" '));
+     // The bootstrap only selects and downloads; platform/install plans are
+     // already resolved in the archive controller. Keep repository config out.
+     const {current_version, release_repository, artifact_mirror} = json('package.json');
+diff --git a/scripts/installer/install-extensions.cjs b/scripts/installer/install-extensions.cjs
+index 7c75a59..13ce17b 100644
+--- a/scripts/installer/install-extensions.cjs
++++ b/scripts/installer/install-extensions.cjs
+@@ -43,7 +43,7 @@ function standaloneSource() {
+   }
+   return source;
+ }
+-function prefetchSource() {
++function prefetchSource(compact = false) {
+   // Small read-only bootstrap worker, sharing selection/validation/transfer code.
+   const declarations = {
+     configuration: {versions: configuration.versions, pack_versions: configuration.pack_versions, headers: configuration.headers},
+@@ -78,6 +78,7 @@ const hex = /^[a-f0-9]{64}$/;
+   const names = selectRequested(input);
+   fs.writeFileSync(path.join(directory, 'requested.txt'), names.join('\\n'));
+   if (names.length) await prefetch(directory, {php_version, build, thread_safety, architecture}, names, {
++    compact: ${compact},
+     prepare: async (root, name) => {
+       const worker = prepareDownloaded(root, name);
+       workers.add(worker);
+@@ -191,7 +192,12 @@ async function prefetch(directory, context, requested, options = {}) {
+     const candidates = manifest.assets.filter(entry => entry.name === name &&
+       Object.entries(context).every(([field, value]) => entry[field] === value));
+     if (candidates.length !== 1) throw new Error(`No unique compatible archive for ${name}`);
+-    return validateEntry(candidates[0]);
++    const entry = validateEntry(candidates[0]);
++    // Clients without the packaged PHP inventory still get the original pack.
++    if (!options.compact || !entry.compact) return entry;
++    const {compact, ...original} = entry;
++    const {file, bytes, sha256, release} = compact;
++    return validateEntry({...original, file, bytes, sha256, release, fallback: original});
+   };
+   const results = await Promise.allSettled(names.map(async name => {
+     let entry = select(manifest, name);
+@@ -270,14 +276,15 @@ function validateBase(entry, base) {
+     throw new Error('Extension cache does not match the installed PHP release/source');
+   }
+ }
+-function installDownloaded(directory, name) {
++function installDownloaded(directory, name, base) {
+   return new Promise((resolve, reject) => {
+-    const child = spawn(process.execPath, [__filename, 'install', directory, name], { stdio: 'inherit' });
++    const targets = (base.packages || []).map(item => item.opt_target);
++    const child = spawn(process.execPath, [__filename, 'install', directory, name, JSON.stringify(targets)], { stdio: 'inherit' });
+     child.once('error', reject);
+     child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Installing ${name} failed (${code})`)));
+   });
+ }
+-function enableInstalled(directory, name, scanDirectory, { php = 'php', environmentFile = process.env.GITHUB_ENV } = {}) {
++function installedEnvironment(directory, name) {
+   const entry = readEntry(directory, name);
+   const prefix = platforms[entry.architecture].brew_prefix;
+   const destination = path.join(prefix, 'var/php-darwin/extensions', entry.sha256);
+@@ -287,18 +294,32 @@ function enableInstalled(directory, name, scanDirectory, { php = 'php', environm
+     throw new Error('Installed extension metadata changed');
+   }
+   const environment = packEnvironment(installedMetadata, destination);
+-  const env = { ...process.env, ...environment };
+-  configureModules(packs[name].map(module => ({ ...extensions[module], type: 'extension' })), scanDirectory, {
+-    php, env, legacy: `zz-php-darwin-${name}.ini`, after: () => {
+-      // Actions imports this for following steps. Standalone users can source the
+-      // persistent environment file; no shell startup file or service is changed.
+-      if (Object.keys(environment).length) {
+-        const exports = Object.entries(environment).map(([variable, value]) => `export ${variable}='${value.replaceAll("'", "'\\''")}'\n`).join('');
++  return { environment, destination };
++}
++function enableInstalled(directory, name, scanDirectory, options) {
++  enableTogether(directory, [name], scanDirectory, options);
++}
++function enableTogether(directory, names, scanDirectory, { php = 'php', environmentFile = process.env.GITHUB_ENV } = {}) {
++  const installed = names.map(name => installedEnvironment(directory, name));
++  const environment = {};
++  for (const pack of installed) {
++    for (const [key, value] of Object.entries(pack.environment)) {
++      if (Object.hasOwn(environment, key) && environment[key] !== value) throw new Error('Conflicting extension environments');
++      environment[key] = value;
++    }
++  }
++  const modules = [...new Set(names.flatMap(name => packs[name]))];
++  configureModules(modules.map(module => ({ ...extensions[module], type: 'extension' })), scanDirectory, {
++    php, env: { ...process.env, ...environment }, legacy: names.map(name => `zz-php-darwin-${name}.ini`), after: () => {
++      // Publish only once, after every module loaded and all private files were written.
++      for (const { environment: variables, destination } of installed) {
++        if (!Object.keys(variables).length) continue;
++        const exports = Object.entries(variables).map(([variable, value]) => `export ${variable}='${value.replaceAll("'", "'\\''")}'\n`).join('');
+         fs.writeFileSync(path.join(destination, 'environment.sh'), exports);
+-        if (environmentFile) fs.appendFileSync(environmentFile,
+-          Object.entries(environment).map(([variable, value]) => `${variable}=${value}\n`).join(''));
+-        else console.log(`Extension environment: ${path.join(destination, 'environment.sh')}`);
++        if (!environmentFile) console.log(`Extension environment: ${path.join(destination, 'environment.sh')}`);
+       }
++      if (environmentFile && Object.keys(environment).length) fs.appendFileSync(environmentFile,
++        Object.entries(environment).map(([variable, value]) => `${variable}=${value}\n`).join(''));
+     }
+   });
+ }
+@@ -311,6 +332,7 @@ function configureModules(modules, scanDirectory, { php = 'php', env = process.e
+   fs.mkdirSync(scanDirectory, { recursive: true });
+   if (fs.realpathSync(scanDirectory) !== scanDirectory) throw new Error('PHP configuration directory traverses a symlink');
+   const marker = '; Managed by php-darwin optional extension installer\n';
++  const legacyFiles = new Set([legacy].flat());
+   const previous = new Map();
+   // Match homebrew-extensions' write_config_file: replace *<extension>*.ini
+   // with one numbered file per module. Migrate the old combined pack file too,
+@@ -321,7 +343,7 @@ function configureModules(modules, scanDirectory, { php = 'php', env = process.e
+     const stat = fs.lstatSync(ini);
+     if (!stat.isFile()) throw new Error('Unsafe optional extension configuration');
+     const content = fs.readFileSync(ini, 'utf8');
+-    if (file === legacy && !content.startsWith(marker)) throw new Error('Refusing to replace an existing extension configuration');
++    if (legacyFiles.has(file) && !content.startsWith(marker)) throw new Error('Refusing to replace an existing extension configuration');
+     previous.set(ini, { content, mode: stat.mode & 0o777 });
+   }
+   const written = [];
+@@ -351,7 +373,7 @@ function configureModules(modules, scanDirectory, { php = 'php', env = process.e
+     throw error;
+   } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+ }
+-async function activate(directory, base, scanDirectory, { installPack = installDownloaded, enablePack = enableInstalled } = {}) {
++async function activate(directory, base, scanDirectory, { installPack = installDownloaded, enablePack = enableInstalled, enableBatch = enablePack === enableInstalled ? enableTogether : null } = {}) {
+   validateContext(base);
+   const prefix = platforms[base.architecture].brew_prefix;
+   const config = base.php_version + (base.build === 'debug' ? '-debug' : '') + (base.thread_safety === 'zts' ? '-zts' : '');
+@@ -366,22 +388,47 @@ async function activate(directory, base, scanDirectory, { installPack = installD
+       await Promise.allSettled(predecessors);
+       const entry = readEntry(directory, name);
+       validateBase(entry, base);
+-      await installPack(directory, name);
++      try {
++        await installPack(directory, name, base);
++      } catch (error) {
++        if (!entry.fallback) throw error;
++        const full = validateEntry(entry.fallback);
++        if (key(full) !== key(entry) || full.inputs_sha256 !== entry.inputs_sha256) throw error;
++        validateBase(full, base);
++        // PHP can change independently of the optional pack. Never substitute
++        // a different Cellar version or trust an arbitrary host opt link.
++        console.warn(`Retrying ${name} with its self-contained archive`);
++        await download(full.file, path.join(directory, full.file), {
++          bases: archiveOrigins(full), sha256: full.sha256, bytes: full.bytes
++        });
++        fs.writeFileSync(path.join(directory, `${name}.json`), JSON.stringify(full));
++        await installPack(directory, name, base);
++      }
+       return name;
+     })();
+     for (const module of packs[name]) pending.set(module, installation);
+     return installation;
+   }));
+-  const enabled = [];
+-  // Enable after all independent installations finish, so PHP never reads a
+-  // half-written configuration or loads a serializer before it is installed.
++  const ready = [];
+   for (const [index, result] of installed.entries()) {
++    if (result.status === 'fulfilled') ready.push(result.value);
++    else console.warn(`Extension cache ${names[index]} unavailable; caller fallback remains available: ${result.reason.message}`);
++  }
++  // configureModules restores the old INIs on failure. Retry individually
++  // to retain the same partial success behavior as single-pack installs.
++  if (enableBatch && ready.length > 1) {
+     try {
+-      if (result.status === 'rejected') throw result.reason;
+-      await enablePack(directory, result.value, scanDirectory);
+-      enabled.push(result.value);
++      await enableBatch(directory, ready, scanDirectory);
++      return ready;
++    } catch { /* isolate the failing pack below */ }
++  }
++  const enabled = [];
++  for (const name of ready) {
++    try {
++      await enablePack(directory, name, scanDirectory);
++      enabled.push(name);
+     } catch (error) {
+-      console.warn(`Extension cache ${names[index]} unavailable; caller fallback remains available: ${error.message}`);
++      console.warn(`Extension cache ${name} unavailable; caller fallback remains available: ${error.message}`);
+     }
+   }
+   return enabled;
+@@ -416,12 +463,13 @@ function runtimeContext(phpConfig = 'php-config') {
+     architecture: process.arch === 'arm64' ? 'arm64' : 'x86_64',
+     php_api: phpApi(phpConfig, include), include_dir: include, extension_dir: command(phpConfig, ['--extension-dir']) };
+ }
+-function inspectTree(root) {
++function inspectTree(root, shared = new Map()) {
+   function walk(directory) {
+     for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
+       const file = path.join(directory, item.name);
+       if (item.isSymbolicLink()) {
+         const target = fs.readlinkSync(file);
++        if (target === shared.get(path.relative(root, file)) && fs.realpathSync(file) === target) continue;
+         if (path.isAbsolute(target) || !path.resolve(path.dirname(file), target).startsWith(root + path.sep) ||
+             !fs.realpathSync(file).startsWith(fs.realpathSync(root) + path.sep)) throw new Error('Unsafe pack symlink');
+       } else if (item.isDirectory()) walk(file);
+@@ -524,7 +572,34 @@ function matchingModuleVersion(php, module, installed, packaged) {
+   const actual = version(installed);
+   return /^[0-9][0-9A-Za-z.+_-]*$/.test(actual) && actual === version(packaged);
+ }
+-function install(directory, name, { phpConfig = 'php-config', php = 'php' } = {}) {
++// Only the controller may supply these links, after the archive has passed
++// ordinary private-tree validation. Never follow a pack-provided keg parent.
++function sharedKegs(metadata, prefix, targets) {
++  const links = new Map();
++  for (const keg of metadata.php_kegs || []) {
++    if (!safePath(keg) || !/^[a-zA-Z0-9_@+.-]+\/[a-zA-Z0-9_+.-]+$/.test(keg) ||
++        !targets.includes(`../Cellar/${keg}`)) throw new Error('Unavailable PHP dependency');
++    const target = path.join(prefix, 'Cellar', keg);
++    if (fs.realpathSync(target) !== target || !fs.lstatSync(path.join(target, 'INSTALL_RECEIPT.json')).isFile()) {
++      throw new Error('Unsafe PHP dependency');
++    }
++    links.set('kegs/' + keg, target);
++  }
++  return links;
++}
++function linkKegs(root, links, existing) {
++  for (const [relative, target] of links) {
++    const file = path.join(root, relative);
++    for (const directory of [path.join(root, 'kegs'), path.dirname(file)]) {
++      if (!existing && !fs.existsSync(directory)) fs.mkdirSync(directory);
++      if (!fs.lstatSync(directory).isDirectory()) throw new Error('Unsafe dependency parent');
++    }
++    if (existing) {
++      if (fs.readlinkSync(file) !== target) throw new Error('Installed PHP dependency changed');
++    } else fs.symlinkSync(target, file);
++  }
++}
++function install(directory, name, { phpConfig = 'php-config', php = 'php', targets = [] } = {}) {
+   const entry = readEntry(directory, name);
+   const actual = runtimeContext(phpConfig, php);
+   if (entry.name !== name || !['php_version', 'build', 'thread_safety', 'architecture', 'php_api'].every(field => actual[field] === entry[field])) {
+@@ -545,13 +620,17 @@ function install(directory, name, { phpConfig = 'php-config', php = 'php' } = {}
+   try {
+     const metadata = preparedMetadata(stage, entry);
+     relocateResources(metadata, stage, destination);
+-    if (!fs.existsSync(destination)) movePrepared(stage, destination);
+-    else {
++    const shared = sharedKegs(metadata, prefix, targets);
++    if (!fs.existsSync(destination)) {
++      linkKegs(stage, shared, false);
++      movePrepared(stage, destination);
++    } else {
+       if (fs.realpathSync(destination) !== destination ||
+           fs.readFileSync(path.join(destination, 'metadata.json'), 'utf8') !== fs.readFileSync(path.join(stage, 'metadata.json'), 'utf8')) {
+         throw new Error('Installed private extension cache is inconsistent');
+       }
+-      inspectTree(destination);
++      linkKegs(destination, shared, true);
++      inspectTree(destination, shared);
+     }
+     // mkdtemp creates a private staging directory. Installed runtime files must
+     // also be readable by PHP processes running under another account.
+@@ -611,7 +690,7 @@ function install(directory, name, { phpConfig = 'php-config', php = 'php' } = {}
+   }
+ }
+ module.exports = { packs, supportsPack, extensions, extensionFormula, extensionIni, standaloneSource, prefetchSource, origins, archiveOrigins, command, digest, safePath, key, validateContext, validateEntry, phpApi,
+-  selectRequested, requestedPacks, phpReleaseMatches, validateBase, activate, activateCached, configureModules, enableInstalled, download, prefetch, runtimeContext, inspectTree, packEnvironment, relocateResources, prepareArchive, movePrepared, install };
++  selectRequested, requestedPacks, phpReleaseMatches, validateBase, activate, activateCached, configureModules, enableInstalled, enableTogether, download, prefetch, runtimeContext, inspectTree, sharedKegs, linkKegs, packEnvironment, relocateResources, prepareArchive, movePrepared, install };
+ if (require.main === module) (async () => {
+   const [mode, directory, ...args] = process.argv.slice(2);
+   if (mode === 'standalone' && !directory) return process.stdout.write(standaloneSource());
+@@ -621,7 +700,7 @@ if (require.main === module) (async () => {
+   } else if (mode === 'prefetch-requested' && args.length === 4) {
+     const [php_version, build, thread_safety, architecture] = args;
+     const names = requestedPacks(directory);
+-    if (names.length) await prefetch(directory, { php_version, build, thread_safety, architecture }, names);
++    if (names.length) await prefetch(directory, { php_version, build, thread_safety, architecture }, names, { compact: true });
+   } else if (mode === 'activate' && args.length === 2) {
+     await activate(directory, JSON.parse(fs.readFileSync(args[0], 'utf8')), args[1]);
+   } else if (mode === 'activate-cached' && args.length === 3) {
+@@ -630,6 +709,6 @@ if (require.main === module) (async () => {
+     const [php_version, build, thread_safety, architecture, ...names] = args;
+     await prefetch(directory, { php_version, build, thread_safety, architecture }, names);
+   } else if (mode === 'prepare' && args.length === 1) prepareArchive(directory, args[0]);
+-  else if (mode === 'install' && args.length === 1) install(directory, args[0]);
++  else if (mode === 'install' && [1, 2].includes(args.length)) install(directory, args[0], { targets: JSON.parse(args[1] || '[]') });
+   else throw new Error('Usage: install-extensions.cjs standalone | select|prefetch-requested|activate|prefetch|prepare|install DIRECTORY ...');
+ })().catch(error => { console.error(`php-darwin extensions: ${error.message}`); process.exitCode = 1; });
+diff --git a/scripts/installer/install-package.sh b/scripts/installer/install-package.sh
+index bca8205..e52155c 100644
+--- a/scripts/installer/install-package.sh
++++ b/scripts/installer/install-package.sh
+@@ -796,7 +796,7 @@ archive_mutation_started=true
+ tap_snapshot_extracted=true
+ printf '%s\n' var/php-darwin/installer/install.sh >> "$exclude_file" || exit 1
+ bash "$script_dir/extract.sh" "$archive" "$brew_prefix" "$exclude_file" \
+-  "$managed_paths_file" "$package_kegs_file" "$frame_plan" || \
++  "$managed_paths_file" "$package_kegs_file" "$frame_plan" "$base_frame_bytes" "$arch" || \
+   php_darwin_die "could not extract $asset into Homebrew"
+ 
+ PHP_DARWIN_PHASE=homebrew.tap
+diff --git a/scripts/release/compact_extensions.py b/scripts/release/compact_extensions.py
+new file mode 100644
+index 0000000..20c1dd3
+--- /dev/null
++++ b/scripts/release/compact_extensions.py
+@@ -0,0 +1,123 @@
++"""Remove only runtime kegs supplied by a verified PHP archive, on Linux."""
++import hashlib
++import json
++from pathlib import Path
++import posixpath
++import re
++import subprocess
++import tarfile
++import tempfile
++
++from archive_records import digest, members, record, verify_payload
++from archive_frames import ROOT, compress, member_bytes
++
++LEGAL = re.compile(json.loads((ROOT / 'conf/archive-policy.json').read_text())['preserve_pattern'], re.I)
++IDENTITY = ('name', 'php_version', 'build', 'thread_safety', 'architecture')
++KEG = re.compile(r'[a-zA-Z0-9@+_.-]+/[a-zA-Z0-9+_.-]+')
++
++
++def inventory(php, asset):
++    paths = set()
++    metadata = None
++    for member, stream in members(php):
++        paths.add(member.name)
++        if member.name == 'var/php-darwin/' + asset['name'].replace('.tar.zst', '.json'):
++            metadata = json.load(stream)
++    if not metadata or any(metadata[k] != asset[k] for k in IDENTITY[2:]):
++        raise ValueError('PHP inventory identity mismatch')
++    kegs = {item['opt_target'].removeprefix('../Cellar/') for item in metadata['packages']}
++    return {k for k in kegs if f'Cellar/{k}/INSTALL_RECEIPT.json' in paths}, paths
++
++
++def selection(entry, packages, paths, rows):
++    # Exact Cellar revisions only. A private module or resource tree can
++    # require files that the PHP producer intentionally pruned.
++    candidates = set()
++    for dep in entry['dependencies']:
++        if len(dep['versions']) != 1:
++            continue
++        keg = dep['name'] + '/' + dep['versions'][0]
++        if keg in packages and KEG.fullmatch(keg) and f'kegs/{keg}/INSTALL_RECEIPT.json' in rows:
++            candidates.add(keg)
++    for name in rows:
++        if name.startswith('kegs/') and name.endswith(('.so', '.dylib')) and 'Cellar/' + name[5:] not in paths:
++            candidates.discard('/'.join(name.split('/')[1:3]))
++    protected = entry['relocations'] + [p for values in entry['environment'].values() for p in values]
++    for name, item in rows.items():
++        if item.issym():
++            target = posixpath.normpath(posixpath.join(posixpath.dirname(name), item.linkname))
++            if target.split('/')[:3] != name.split('/')[:3]:
++                protected.append(target)
++    for name in protected:
++        if name.startswith('kegs/'):
++            candidates.discard('/'.join(name.split('/')[1:3]))
++    return candidates
++
++
++def compact(source, entry, php, output):
++    if source.stat().st_size != entry['bytes'] or digest(source) != entry['sha256']:
++        raise ValueError('Extension input checksum/size mismatch')
++    key = '-'.join(entry[k] for k in IDENTITY)
++    if entry['file'] != f"{key}-{entry['sha256']}.tar.zst" or '/' in key:
++        raise ValueError('Invalid extension identity')
++    with tempfile.TemporaryDirectory(dir=output) as temporary:
++        raw = Path(temporary) / 'payload.tar'
++        subprocess.run(['zstd', '-qd', source, '-o', raw], check=True)
++        with tarfile.open(raw, 'r:') as archive:
++            rows = {}
++            for item in archive:
++                if (item.name in rows or item.issparse() or not (item.isdir() or item.isfile() or item.issym())
++                        or any(p in ('', '.', '..') for p in item.name.split('/'))):
++                    raise ValueError(f'Unsupported extension member: {item.name}')
++                rows[item.name] = item
++            removed = selection(entry, *php, rows)
++            if not removed:
++                return None
++            metadata = json.load(archive.extractfile('metadata.json'))
++            for field in (*IDENTITY, 'dependencies', 'environment', 'relocations', 'inputs_sha256', 'modules', 'php_api'):
++                if metadata[field] != entry[field]:
++                    raise ValueError(f'Extension metadata mismatch: {field}')
++            shared = removed.copy()
++            omitted = {'metadata.json'}
++            spans, expected, notices = [], {}, b''
++            uses_icu = False
++            for name, item in rows.items():
++                if name == 'metadata.json':
++                    continue
++                data = archive.extractfile(item).read() if item.isfile() else None
++                if name.startswith('kegs/') and '/'.join(name.split('/')[1:3]) in removed:
++                    omitted.add(name)
++                    if data is not None and LEGAL.search(name):
++                        notice = 'licenses/php-' + name
++                        if notice in rows:
++                            raise ValueError('Conflicting license path')
++                        notices += member_bytes(notice, data, item.mode, int(item.mtime))
++                        expected[notice] = hashlib.sha256(data).hexdigest()
++                    continue
++                if data and re.search(b'libicu|icu4c', data, re.I):
++                    uses_icu = True
++                spans.append((item.offset, item.offset_data - item.offset + (item.size + 511) // 512 * 512))
++            if entry['name'] == 'mongodb' and not uses_icu:
++                shared = {k for k in shared if k.split('@')[0] != 'icu4c'}
++            metadata['php_kegs'] = sorted(shared)
++            metadata['dependencies'] = [dep for dep in entry['dependencies']
++                                        if dep['name'] + '/' + dep['versions'][0] not in removed]
++            metadata['release'] = 'extensions-' + entry['php_version']
++            encoded = (json.dumps(metadata, indent=2) + '\n').encode()
++            expected['metadata.json'] = hashlib.sha256(encoded).hexdigest()
++            headers = member_bytes('metadata.json', encoded, 0o644, int(rows['metadata.json'].mtime)) + notices
++        result = Path(temporary) / 'compact.tar.zst'
++        with raw.open('rb') as stream:
++            compress(stream, spans, result, True, headers)
++        def records(file):
++            return {m.name: record(m, stream.read() if stream else None) for m, stream in members(file)}
++        before, after = records(source), records(result)
++        if set(after) != (set(before) - omitted) | set(expected) or any(after[n]['sha256'] != d for n, d in expected.items()):
++            raise ValueError('Unexpected compact pack contents')
++        verify_payload(before, after, omitted | set(expected))
++        sha = digest(result)
++        file = f'{key}-{sha}.tar.zst'
++        result.rename(output / file)
++        descriptor = dict(file=file, sha256=sha, bytes=(output / file).stat().st_size, release=metadata['release'])
++        print(f"{key}: {entry['bytes']} -> {descriptor['bytes']} bytes, removed {sorted(removed)}", flush=True)
++        return descriptor
+diff --git a/scripts/release/extension-retention.cjs b/scripts/release/extension-retention.cjs
+index 30b98f6..49f49a8 100644
+--- a/scripts/release/extension-retention.cjs
++++ b/scripts/release/extension-retention.cjs
+@@ -26,6 +26,10 @@ function staleArchives(assets, objects, manifests, retained = [], release) {
+   for (const {name, manifest} of manifests) {
+     for (const entry of validateManifest(name, manifest).assets) {
+       if (!release || (entry.release || 'extensions') === release) live.add(entry.file);
++      if (entry.compact && (!release || entry.compact.release === release)) {
++        const {file, bytes, sha256, release: tag} = entry.compact;
++        live.add(validateEntry({...entry, file, bytes, sha256, release: tag}).file);
++      }
+     }
+   }
+   return [...new Set([...assets.map(asset => asset.name), ...objects])]
+diff --git a/scripts/release/repackage-installer.py b/scripts/release/repackage-installer.py
+index 89df3a5..0f97da6 100644
+--- a/scripts/release/repackage-installer.py
++++ b/scripts/release/repackage-installer.py
+@@ -2,13 +2,11 @@
+ """Linux packaging migration. Preserve all payload bytes and tar attributes."""
+ import argparse
+ import concurrent.futures
+-import hashlib
+ import sys
+ import json
+ import os
+ from pathlib import Path
+ import subprocess
+-import tarfile
+ import tempfile
+ import time
+ import urllib.request
+@@ -16,43 +14,9 @@ import urllib.request
+ ROOT = Path(__file__).resolve().parents[2]
+ sys.path.insert(0, str(ROOT / 'scripts/build'))
+ from archive_frames import CONTROLLER, package as package_archive
++from archive_records import digest, members, record, verify_payload
+ TRANSFERS = json.loads((ROOT / 'conf/transfers.json').read_text())
+ 
+-def digest(file):
+-    with open(file, 'rb') as stream:
+-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+-
+-def members(archive):
+-    process = subprocess.Popen(['zstd', '-qdc', str(archive)], stdout=subprocess.PIPE)
+-    try:
+-        with tarfile.open(fileobj=process.stdout, mode='r|') as stream:
+-            for member in stream:
+-                if member.name.startswith('/') or any(p in ('', '.', '..') for p in member.name.rstrip('/').split('/')):
+-                    raise ValueError(f'Unsafe archive member: {member.name}')
+-                yield member, stream.extractfile(member) if member.isfile() else None
+-        # Tar stops at its end marker, before all block padding has necessarily
+-        # left zstd's pipe. Drain it so zstd can verify the complete frame rather
+-        # than receiving SIGPIPE when the reader closes early.
+-        while process.stdout.read(1024 * 1024):
+-            pass
+-    finally:
+-        process.stdout.close()
+-        status = process.wait()
+-    if status != 0:
+-        raise RuntimeError(f'Incomplete input archive (zstd exited {status})')
+-
+-def record(member, content):
+-    return {**{name: getattr(member, name) for name in ['size', 'mode', 'uid', 'gid', 'uname', 'gname', 'mtime', 'linkname', 'pax_headers']},
+-            'type': member.type.hex(), 'sha256': hashlib.sha256(content).hexdigest() if content is not None else None}
+-
+-def verify_payload(before, after, excluded):
+-    before = {key: value for key, value in before.items() if key not in excluded}
+-    after = {key: value for key, value in after.items() if key not in excluded}
+-    changed = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
+-    if changed:
+-        raise ValueError(f'Repack changed the runtime payload: {changed[:5]}')
+-    return len(before)
+-
+ def repack(archive, expected, output, evidence, baseline=False):
+     if digest(archive) != expected['sha256'] or archive.stat().st_size != expected['bytes']:
+         raise ValueError('Input archive checksum/size mismatch')
+@@ -157,7 +121,23 @@ def fetch(urls, output, expected=None):
+                 if attempt + 1 < TRANSFERS['attempts']: time.sleep(TRANSFERS['retry_delay'] * 2 ** attempt)
+     raise failure
+ 
+-def run(version, output, baseline=False):
++def compact_packs(version, output, entries, archive, asset, origins):
++    from compact_extensions import compact, inventory
++    php = inventory(archive, asset)
++    output.mkdir(parents=True, exist_ok=True)
++    for entry in entries:
++        release = entry.get('release', 'extensions')
++        if release not in ('extensions', f'extensions-{version}') or '/' in entry['file'] or not entry['file'].endswith('.tar.zst'):
++            raise ValueError('Invalid extension archive location')
++        source = archive.parent / entry['file']
++        fetch([base.rsplit('/', 1)[0] + '/' + release + '/' + entry['file'] for base in origins], source, entry['sha256'])
++        descriptor = compact(source, entry, php, output)
++        if descriptor:
++            (output / (entry['file'] + '.json')).write_text(json.dumps(descriptor) + '\n')
++        source.unlink()
++
++
++def run(version, output, baseline=False, extensions=None):
+     package = json.loads((ROOT / 'conf/package.json').read_text())
+     build = json.loads((ROOT / 'conf/build.json').read_text())
+     origins = [f'https://github.com/{package["release_repository"]}/releases/download/php-{version}', f'{package["artifact_mirror"]}/php-{version}']
+@@ -167,10 +147,20 @@ def run(version, output, baseline=False):
+     fetch([f'{base}/php-{version}-manifest.json?repack={time.time_ns()}' for base in origins], manifest_file)
+     manifest = json.loads(manifest_file.read_text())
+     subprocess.run(['bash', '-c', '. scripts/lib/lib.sh; php_darwin_validate_release_manifest "$1" "$2"', 'repack', str(manifest_file), version], cwd=ROOT, check=True)
++    packs = json.loads(extensions.read_text()) if extensions else []
+     def worker(entry):
++        selected = [p for p in packs if p['php_version'] == version and p['dependencies'] and
++                    all(p[k] == entry[k] for k in ('architecture', 'build', 'thread_safety'))]
++        if extensions and not selected:
++            return
+         with tempfile.TemporaryDirectory(prefix='php-download-') as directory:
+             archive = Path(directory) / entry['name']
+             fetch([f'{base}/{entry["download"]}' for base in origins], archive, entry['sha256'])
++            if extensions:
++                if archive.stat().st_size != entry['bytes']:
++                    raise ValueError('PHP input size mismatch')
++                compact_packs(version, output, selected, archive, entry, origins)
++                return
+             proof = repack(archive, entry, output / entry['architecture'], evidence, baseline)
+             print(json.dumps(proof), flush=True)
+     with concurrent.futures.ThreadPoolExecutor(max_workers=build.get('repack_concurrency', 2)) as pool:
+@@ -181,6 +171,7 @@ if __name__ == '__main__':
+     parser.add_argument('version')
+     parser.add_argument('output', type=Path)
+     parser.add_argument('--baseline', action='store_true', help='Adopt the configured supported macOS baseline while preserving runtime bytes')
++    parser.add_argument('--extensions', type=Path, help='Repack only these extension archives against published PHP')
+     arguments = parser.parse_args()
+     if os.uname().sysname != 'Linux': raise RuntimeError('Published archives must be repackaged on Linux')
+-    run(arguments.version, arguments.output.resolve(), arguments.baseline)
++    run(arguments.version, arguments.output.resolve(), arguments.baseline, arguments.extensions)
+diff --git a/scripts/tests/helpers/repackage-fixture.py b/scripts/tests/helpers/repackage-fixture.py
+index 15ced7c..94b47f4 100644
+--- a/scripts/tests/helpers/repackage-fixture.py
++++ b/scripts/tests/helpers/repackage-fixture.py
+@@ -57,6 +57,11 @@ with tempfile.TemporaryDirectory() as temporary:
+         file.write_text(data)
+     kegs = ['Cellar/aspell/0.60.8.3_1', 'Cellar/icu4c@78/78.3_1', 'Cellar/icu4c@79/79.1']
+     families = [kegs[:1], kegs[1:]]
++    base_kegs = ['Cellar/aom/1', 'Cellar/libpq/1']
++    for keg in base_kegs:
++        metadata['packages'].append({'name':keg.split('/')[1], 'opt_target':'../'+keg, 'keg_only':True})
++        write(keg + '/INSTALL_RECEIPT.json', '{"runtime_dependencies":[]}')
++        write(keg + '/lib/sentinel', keg)
+     for keg in kegs:
+         metadata['packages'].append({'name':keg.split('/')[1], 'opt_target':'../'+keg, 'keg_only':True})
+         write(keg + '/INSTALL_RECEIPT.json', '{"runtime_dependencies":[]}')
+@@ -82,9 +87,10 @@ with tempfile.TemporaryDirectory() as temporary:
+             if name == long_name: info.mtime = int(info.mtime)
+             with open(file, 'rb') if info.isfile() else nullcontext() as body:
+                 stream.addfile(info, body)
+-        info = tarfile.TarInfo(f'Cellar/php/{SEMVER}/bin/php-hardlink')
+-        info.type, info.linkname = tarfile.LNKTYPE, f'Cellar/php/{SEMVER}/bin/php'
+-        stream.addfile(info)
++            if name == f'Cellar/php/{SEMVER}/bin/php':
++                info = tarfile.TarInfo(f'Cellar/php/{SEMVER}/bin/php-hardlink')
++                info.type, info.linkname = tarfile.LNKTYPE, name
++                stream.addfile(info)
+     archive = root / archive_name
+     run('zstd', '-q', '-f', str(tar), '-o', str(archive))
+     # A valid tar can have more padding than fits in the decompressor pipe.
+@@ -104,10 +110,14 @@ with tempfile.TemporaryDirectory() as temporary:
+     expected.update(name=archive_name,sha256=module.digest(archive),bytes=archive.stat().st_size)
+     proof = module.repack(archive, expected, root/'out', root/'evidence')
+     assert proof['payload_members_unchanged'] > 5 and proof['php_rebuilt'] is False
+-    from archive_frames import prefixes
++    from archive_frames import prefixes, partition_base
++    names = ['Cellar/aom/1/a', 'Cellar/libpq/1/b', 'Cellar/php/1/c', 'bin/php']
++    assert partition_base(names, names, 'php', [('bin/php', names[2])]) == [names]
+     packaged_path = root/'out'/archive_name
+     packaged_metadata = json.loads((root/'out'/archive_name.replace('.tar.zst','.json')).read_text())
+     frames = packaged_metadata['frames']
++    sizes = packaged_metadata['base_frames'][::-1]
++    assert len(sizes) == 3 and all(size > 0 for size in sizes)
+     assert [f['kegs'] for f in frames] == families
+     boundaries = prefixes(packaged_path, packaged_metadata)
+     data = packaged_path.read_bytes()
+@@ -126,7 +136,7 @@ with tempfile.TemporaryDirectory() as temporary:
+     paths = [n for n in run('tar', '-tf', str(packaged_path)).splitlines()
+              if not n.startswith('Cellar/') and n != module.CONTROLLER]
+     (root/'managed').write_text(''.join(n+'\n' for n in paths))
+-    (root/'kegs').write_text(''.join(n+'\n' for n in kegs+[f'Cellar/php/{SEMVER}']))
++    (root/'kegs').write_text(''.join(n+'\n' for n in kegs+base_kegs+[f'Cellar/php/{SEMVER}']))
+     for index, (downloaded, present) in enumerate([(2, []),(2, [kegs[0]]),(2, [kegs[1]]),(2, kegs),(1, kegs[1:]),(0, kegs)]):
+         dest = root / f'install-{index}'
+         dest.mkdir()
+@@ -140,7 +150,7 @@ with tempfile.TemporaryDirectory() as temporary:
+         plan = ''.join(f"{' '.join(cut['kegs'])}\t{cut['bytes']}\t{frame['bytes']}\n" for cut,frame in
+                        reversed(list(zip(boundaries,frames))[:downloaded]))
+         extractor = str(ROOT/'scripts/installer/extract.sh')
+-        inputs = [str(root/'exclude'), str(root/'managed'), str(root/'kegs'), plan]
++        inputs = [str(root/'exclude'), str(root/'managed'), str(root/'kegs'), plan, ' '.join(map(str, sizes)), 'arm64' if index % 2 else 'x86_64']
+         run('bash', extractor, str(selected), str(dest), *inputs)
+         if index == 0 and 'bsdtar' in run('tar', '--version'):
+             # A missing file protocol must fall back before starting workers.
+@@ -156,14 +166,19 @@ function /usr/bin/curl() {
+ . "$@"
+ '''
+             (root/'.curlrc').write_text('proto = "=https"\n')
+-            for mode in ['unsupported', 'reader-error']:
++            for mode in ['unsupported', 'reader-error', 'reader-error-arm64']:
+                 trial = root/mode
+                 trial.mkdir()
+                 ranges = root/(mode+'.log')
++                inputs[-1] = 'arm64' if mode.endswith('arm64') else 'x86_64'
+                 result = subprocess.run(['bash', '-c', shim, 'test', extractor, str(selected), str(trial), *inputs],
+                                         env={**os.environ, 'MODE': mode, 'RANGES': str(ranges), 'CURL_HOME': str(root)})
+                 expected_ranges = ['1-1']
+-                if mode == 'reader-error':
++                if mode.startswith('reader-error'):
++                    end = boundaries[0]['bytes']
++                    for length in ([sum(sizes[:2])] if inputs[-1] == 'arm64' else sizes):
++                        expected_ranges.append(f'{end - length}-{end - 1}')
++                        end -= length
+                     expected_ranges += [f"{cut['bytes']}-{cut['bytes'] + frame['bytes'] - 1}"
+                                         for cut, frame in zip(boundaries, frames)]
+                 assert sorted(ranges.read_text().splitlines()) == sorted(expected_ranges)
+@@ -171,6 +186,8 @@ function /usr/bin/curl() {
+                 assert all((trial/keg/'lib/sentinel').read_text() == keg for keg in kegs)
+         for keg in kegs:
+             assert (dest/keg/'lib/sentinel').read_text() == ('preserved' if keg in present else keg)
++        for keg in base_kegs:
++            assert (dest/keg/'lib/sentinel').read_text() == keg
+         assert (dest/'bin/php').read_text() == 'unchanged payload\n'
+         assert not (dest/module.CONTROLLER).exists()
+ 
+diff --git a/scripts/tests/unit/extension-batch.test.cjs b/scripts/tests/unit/extension-batch.test.cjs
+new file mode 100644
+index 0000000..a6f551f
+--- /dev/null
++++ b/scripts/tests/unit/extension-batch.test.cjs
+@@ -0,0 +1,78 @@
++const assert = require('node:assert/strict');
++const {test} = require('node:test');
++const path = require('node:path');
++const fs = require('node:fs');
++const os = require('node:os');
++const {activate, enableTogether, digest, key} = require('../../installer/install-extensions.cjs');
++const platforms = require('../../../conf/platforms.json');
++const context={php_version:'8.7',architecture:'arm64',thread_safety:'nts',build:'release'};
++const version={...context,php_src_commit:'a'.repeat(40),php_semver:'8.7.0-dev'};
++function record(name, data=Buffer.from(name)) {
++  const rec={...version,name,schema:1,minimum_macos:15,php_api:'20261113',bytes:data.length,sha256:digest(data),inputs_sha256:digest('inputs')};
++  return {...rec,file:key(rec)+'-'+rec.sha256+'.tar.zst'};
++}
++function fixture(t) {
++  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'php87-test-')));
++  const old=platforms.arm64.brew_prefix;
++  platforms.arm64.brew_prefix=root;
++  t.after(()=>{platforms.arm64.brew_prefix=old;fs.rmSync(root,{recursive:true,force:true});});
++  const dir=path.join(root,'etc/php/8.7/conf.d');
++  fs.mkdirSync(dir,{recursive:true});
++  const names=['memcached','redis','imagick','mongodb'];
++  for (const name of names) {
++    const rec=record(name);
++    const dest=path.join(root,'var/php-darwin/extensions',rec.sha256);
++    fs.mkdirSync(dest,{recursive:true});
++    const environment={imagick:{MAGICK_CODER_MODULE_PATH:['a/b']},mongodb:{SASL_PATH:['c/d']}}[name]||{};
++    fs.writeFileSync(path.join(dest,'metadata.json'),JSON.stringify({...rec,environment}));
++    fs.writeFileSync(path.join(root,name+'.json'),JSON.stringify(rec));
++  }
++  fs.writeFileSync(path.join(root,'requested.txt'),names.join('\n'));
++  const env=path.join(root,'export');
++  const calls=path.join(root,'calls');
++  const php=path.join(root,'php');
++  fs.writeFileSync(php,`#!${process.execPath}
++const fs = require('node:fs');
++const code=process.argv.at(-1);
++fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({code,sasl:process.env.SASL_PATH,magick:process.env.MAGICK_CODER_MODULE_PATH})+'\\n');
++if(code.includes('get_loaded_extensions'))console.log('[]');
++if(fs.existsSync(${JSON.stringify(path.join(root,'fail'))}) && code.includes("extension_loaded('mongodb')"))process.exit(1);
++`,{mode:0o755});
++  return {root,dir,names,env,calls,php};
++}
++test('shared serializers are written once and the two PHP probes receive both resource variables',t=>{
++  const f=fixture(t);
++  enableTogether(f.root,f.names,f.dir,{php:f.php,environmentFile:f.env});
++  const log=fs.readFileSync(f.calls,'utf8').trim().split('\n').map(x=>JSON.parse(x));
++  assert.equal(log.length,2);
++  for (const entry of log) { assert.ok(entry.sasl.endsWith('/c/d'));assert.ok(entry.magick.endsWith('/a/b')); }
++  assert.equal(fs.readFileSync(f.env,'utf8').trim().split('\n').length,2);
++  assert.equal((log[1].code.match(/igbinary/g)||[]).length,1);
++  assert.deepEqual(fs.readdirSync(f.dir).sort(),['20-igbinary.ini','20-imagick.ini','20-mongodb.ini','20-msgpack.ini','20-redis.ini','30-memcached.ini']);
++});
++test('failed grouped verification restores all INIs and partial success isolates just the broken pack',async t=>{
++  const f=fixture(t);
++  const legacy=path.join(f.dir,'zz-php-darwin-mongodb.ini');
++  const initial='; Managed by php-darwin optional extension installer\n; retained\n';
++  fs.writeFileSync(legacy,initial,{mode:0o640});
++  fs.writeFileSync(path.join(f.root,'fail'),'');
++  const enable=(root,names,dir)=>enableTogether(root,names,dir,{php:f.php,environmentFile:f.env});
++  assert.throws(()=>enable(f.root,f.names,f.dir),/failed/);
++  assert.deepEqual(fs.readdirSync(f.dir),[path.basename(legacy)]);
++  assert.equal(fs.readFileSync(legacy,'utf8'),initial);
++  assert.equal(fs.statSync(legacy).mode&0o777,0o640);
++  assert.ok(!fs.existsSync(f.env));
++  const result=await activate(f.root,version,f.dir,{installPack:async()=>{},enableBatch:enable,enablePack:(d,name,scan)=>enable(d,[name],scan)});
++  assert.deepEqual(result,f.names.slice(0,3));
++  assert.equal(fs.readFileSync(legacy,'utf8'),initial);
++  assert.ok(!fs.readFileSync(f.env,'utf8').includes('SASL_PATH'));
++});
++test('batch refuses any unowned legacy INI without touching other modules',t=>{
++  const f=fixture(t);
++  const target=path.join(f.dir,'zz-php-darwin-redis.ini');
++  fs.writeFileSync(target,'; user file');
++  assert.throws(()=>enableTogether(f.root,f.names,f.dir,{php:f.php}),/Refusing/);
++  assert.equal(fs.readFileSync(target,'utf8'),'; user file');
++  assert.equal(fs.readdirSync(f.dir).length,1);
++  assert.ok(!fs.existsSync(f.calls));
++});
