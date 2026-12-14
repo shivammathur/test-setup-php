@@ -1,0 +1,107 @@
+name: Compare PHPStan and PIE compatibility
+on: push
+permissions:
+  contents: read
+jobs:
+  tools:
+    name: ${{ matrix.os }} - ${{ matrix.test }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        test: [baseline, pinned, previous, compatible]
+    env:
+      fail-fast: 'true'
+      verbose: 'true'
+    steps:
+      - name: Prepare a previous standalone PIE install
+        if: matrix.test == 'previous'
+        uses: shivammathur/setup-php@e5e2943eb530ab4b988098aaef505f442298ad89
+        with:
+          php-version: '8.4'
+          tools: pie:1.4.12
+      - name: Run 2.40.0
+        if: matrix.test == 'baseline'
+        id: baseline
+        continue-on-error: true
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          tools: 'pie:1.4.12, phpstan:2.4.0'
+      - name: Run develop
+        if: matrix.test != 'baseline'
+        id: develop
+        continue-on-error: true
+        uses: shivammathur/setup-php@e5e2943eb530ab4b988098aaef505f442298ad89
+        with:
+          php-version: '8.4'
+          tools: ${{ matrix.test == 'previous' && 'phpstan:2.4.0' || matrix.test == 'compatible' && 'phpstan:2.4.0, pie:1.5.0' || 'pie:1.4.12, phpstan:2.4.0' }}
+      - name: Check installed tools and analysis independently
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.test }}
+          RESULT: ${{ matrix.test == 'baseline' && steps.baseline.outcome || steps.develop.outcome }}
+        run: |
+          echo "Setup result = $RESULT"
+          if [[ "$RUNNER_OS" == Windows ]]; then export PATH="/c/tools/php:/c/tools/bin:$PATH"; fi
+          php -v
+          if [[ "$VARIANT" == compatible ]]; then
+            pie -V | grep -F '1.5.0'
+          else
+            pie -V | grep -F '1.4.12'
+          fi
+          phpstan -V | grep -F '2.4.0'
+          php -r 'echo "Turbo loaded = ", (int) extension_loaded("phpstan_turbo"), PHP_EOL;'
+          echo '<?php echo 42;' > example.php
+          phpstan analyse --no-progress --no-ansi --level=max example.php
+  switch:
+    name: ${{ matrix.first }} to ${{ matrix.second }} on Ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {first: nts, second: zts}
+          - {first: zts, second: nts}
+          - {first: nts, second: asan}
+    env:
+      fail-fast: 'true'
+      verbose: 'true'
+    steps:
+      - name: Initial PHP build
+        uses: shivammathur/setup-php@e5e2943eb530ab4b988098aaef505f442298ad89
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.4.0
+        env:
+          phpts: ${{ matrix.first }}
+      - name: Inspect initial extension
+        run: |
+          php-config --extension-dir
+          php --ri phpstan_turbo
+          grep -H 'phpstan_turbo' /etc/php/8.4/cli/conf.d/* || true
+      - name: Change build
+        id: change
+        continue-on-error: true
+        uses: shivammathur/setup-php@e5e2943eb530ab4b988098aaef505f442298ad89
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.4.0
+        env:
+          phpts: ${{ matrix.second == 'zts' && 'zts' || 'nts' }}
+          asan: ${{ matrix.second == 'asan' }}
+      - name: Inspect final extension
+        env:
+          RESULT: ${{ steps.change.outcome }}
+        run: |
+          echo "Setup result = $RESULT"
+          php-config --extension-dir
+          php -v
+          php -r 'echo "Turbo loaded = ", (int) extension_loaded("phpstan_turbo"), " ZTS = ", PHP_ZTS, PHP_EOL;'
+          grep -H 'phpstan_turbo' /etc/php/8.4/cli/conf.d/* || true
+          phpstan -V
+          echo '<?php echo 42;' > example.php
+          phpstan analyse --no-progress --no-ansi --level=max example.php
