@@ -1,0 +1,78 @@
+name: PHP 8.7 paired installer timings
+on:
+  push:
+    branches: [test/php-darwin-87-paired-20261214]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pair:
+    name: PHP 8.7 / ${{ matrix.host.arch }} / ${{ matrix.sample }}
+    runs-on: ${{ matrix.host.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        host:
+          - {runner: macos-15, arch: arm64}
+          - {runner: macos-15-intel, arch: x86_64}
+        sample: [5, 6, 1, 2, 3, 4]
+    env:
+      PHP_VERSION: '8.7'
+      PHP_DARWIN_REQUIRE_CACHE: 'true'
+      PHP_DARWIN_CACHE_ONLY: 'true'
+      PHP_DARWIN_SOURCE_CACHE_READ_ONLY: 'true'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+      use_builds_cache: 'true'
+      SAMPLE: ${{ matrix.sample }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/php-darwin
+          ref: 738f78248a3f05394f0f31f51b1a4760729fde4d
+          persist-credentials: false
+          path: tools
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: eb7c497e18156a6bbabfef1d3a82760b9eda3962
+          persist-credentials: false
+          path: action
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: inputs-${{ matrix.host.arch }}
+          path: kit
+          run-id: 49223669230
+          github-token: ${{ github.token }}
+      - uses: ./tools/.github/actions/node-runtime
+      - name: Validate Linux inputs and prepare a cold Homebrew prefix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -m)" = '${{ matrix.host.arch }}'
+          (cd kit; shasum -a 256 -c SHA256SUMS)
+          mkdir evidence
+          cp kit/proof/*.json evidence/
+          bash tools/scripts/tests/helpers/prepare-homebrew.sh
+          bash tools/scripts/build/cleanup-taps.sh
+          bash tools/scripts/tests/helpers/remove-preinstalled-php.sh
+          bash tools/scripts/build/archive-tools.sh
+          bash tools/scripts/tests/helpers/prepare-e2e.sh
+          python3 inventory.py
+      - name: Run pinned setup-php with local checksum-verified PHP inputs
+        env:
+          ACTION_TOKEN: ${{ github.token }}
+        run: python3 compare.py
+      - name: Isolate cache, extension preparation and activation
+        run: python3 phases.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: timing-${{ matrix.host.arch }}-${{ matrix.sample }}
+          path: evidence/*.json
+          if-no-files-found: error
