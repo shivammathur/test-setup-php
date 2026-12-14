@@ -1,0 +1,54 @@
+name: Benchmark parallel PIE setup
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  benchmark:
+    name: ${{ matrix.method }} ${{ matrix.rep }} (${{ matrix.os }}, ${{ matrix.php }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        php: ['8.4']
+        rep: [4, 5, 6, 7, 8, 9, 10]
+        method: [candidate, base]
+    steps:
+      - name: Install PHPStan and PIE on base
+        if: matrix.method == 'base'
+        uses: shivammathur/setup-php@739861bbac04cbda9b90e598dc63397c28aa42ec
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan:2.4.0
+      - name: Install PHPStan and PIE on candidate
+        if: matrix.method == 'candidate'
+        uses: shivammathur/setup-php@ed575d5f8ae4b887798602095185ae52fb62b5a0
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan:2.4.0
+      - name: Check PHPStan and Turbo in PHP and during actual analysis
+        shell: bash
+        run: |
+          set -eo pipefail
+          type -a phpstan
+          php -v
+          phpstan -V | grep -F 2.4.0
+          pie -V
+          # shellcheck disable=SC2016
+          php -r '$loaded = extension_loaded("phpstan_turbo"); echo "Global Turbo: ", $loaded ? phpversion("phpstan_turbo") : "absent", PHP_EOL; exit($loaded ? 0 : 1);'
+          phpstan diagnose
+          echo '<?php echo "ok";' > sample.php
+          cat > verify.php <<'PHP'
+          <?php
+          echo "Turbo during analysis: ", phpversion("phpstan_turbo") ?: "absent", PHP_EOL;
+          PHP
+          phpstan analyse --level=max --no-progress --no-ansi -vvv --autoload-file=verify.php sample.php 2>&1 | tee analysis.log
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            grep -F 'checked in: turbo on' analysis.log
+          else
+            grep -E '^Turbo during analysis: [0-9a-f]+' analysis.log
+          fi
+          if grep -F 'checked in: turbo off' analysis.log; then exit 1; fi
