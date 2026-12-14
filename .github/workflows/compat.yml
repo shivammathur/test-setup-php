@@ -1,0 +1,100 @@
+name: Check PHP build switches and older tool combinations
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+jobs:
+  pin:
+    name: ${{ matrix.os }} ${{ matrix.php }} ${{ matrix.stan }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+        php: ['8.2','8.3','8.6']
+        include:
+          - php: '8.2'
+            stan: '2.3.3'
+          - php: '8.3'
+            stan: '2.2.6'
+          - php: '8.6'
+            stan: '2.3.1'
+    steps:
+      - uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        id: install
+        continue-on-error: true
+        with:
+          php-version: ${{ matrix.php }}
+          tools: pie:1.5.0, phpstan:${{ matrix.stan }}
+        env:
+          verbose: true
+      - name: Check installed PHPStan and run analysis
+        shell: bash
+        env:
+          STATUS: ${{ steps.install.outcome }}
+        run: |
+          echo "Install outcome $STATUS"
+          if [[ "$RUNNER_OS" == Windows ]]; then export PATH="/c/tools/php:/c/tools/bin:$PATH"; fi
+          php -v
+          pie -V
+          phpstan -V
+          php -r 'echo "Turbo loaded ",(int)extension_loaded("phpstan_turbo"),PHP_EOL;'
+          echo '<?php echo 42;' > test.php
+          phpstan analyse --no-progress --no-ansi --level=max test.php
+
+  switch:
+    name: ${{ matrix.os }} ${{ matrix.first }} to ${{ matrix.next }} update ${{ matrix.update }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, first: asan, next: nts, update: true}
+          - {os: ubuntu-24.04, first: asan, next: nts, update: false}
+          - {os: ubuntu-24.04, first: asan, next: pre, update: false}
+          - {os: ubuntu-24.04, first: zts, next: nts, update: false}
+          - {os: windows-2022, first: nts, next: zts, update: true}
+          - {os: windows-2022, first: zts, next: nts, update: true}
+          - {os: macos-15, first: nts, next: zts, update: true}
+          - {os: macos-15, first: zts, next: nts, update: true}
+    steps:
+      - name: Setup initial PHP
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: '8.4'
+          tools: phpstan:2.4.0
+        env:
+          phpts: ${{ matrix.first == 'zts' && 'zts' || 'nts' }}
+          asan: ${{ matrix.first == 'asan' }}
+      - name: Check initial build
+        shell: bash
+        run: |
+          php -v
+          php -r 'echo "Extension directory ",ini_get("extension_dir")," Turbo loaded ",(int)extension_loaded("phpstan_turbo"),PHP_EOL;'
+      - name: Setup next PHP
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        id: install
+        continue-on-error: true
+        with:
+          php-version: ${{ matrix.next == 'pre' && 'pre-installed' || '8.4' }}
+          tools: phpstan:2.4.0
+        env:
+          phpts: ${{ matrix.next == 'zts' && 'zts' || 'nts' }}
+          update: ${{ matrix.update }}
+          verbose: true
+      - name: Check the resulting build and run analysis
+        shell: bash
+        env:
+          STATUS: ${{ steps.install.outcome }}
+        run: |
+          echo "Install outcome $STATUS"
+          php -v
+          php -r 'echo "Extension directory ",ini_get("extension_dir")," Turbo loaded ",(int)extension_loaded("phpstan_turbo"),PHP_EOL;'
+          phpstan -V
+          echo '<?php echo 42;' > test.php
+          result=0
+          phpstan analyse --no-progress --no-ansi --level=max test.php || result=$?
+          echo "Analysis status $result"
