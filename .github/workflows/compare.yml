@@ -1,0 +1,73 @@
+name: Compare Ubuntu extension installs against 2.40.0
+on: push
+permissions:
+  contents: read
+jobs:
+  packages:
+    name: ${{ matrix.ref }} PHP ${{ matrix.php }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [release, develop]
+        php: ['7.0','7.3','7.4','8.0','8.1','8.2']
+        include:
+          - php: '7.0'
+            exts: ast,oauth,swoole
+          - php: '7.3'
+            exts: ds,swoole
+          - php: '7.4'
+            exts: swoole
+          - php: '8.0'
+            exts: opentelemetry,swoole
+          - php: '8.1'
+            exts: swoole
+          - php: '8.2'
+            exts: tideways
+    env:
+      runner: self-hosted
+      DEBIAN_FRONTEND: noninteractive
+      update: true
+    steps:
+      - name: Prepare Ubuntu base image
+        run: |
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends curl ca-certificates file sudo gnupg jq >/tmp/deps.txt
+      - name: Install with 2.40.0
+        id: release
+        if: matrix.ref == 'release'
+        continue-on-error: true
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.exts }}
+          tools: none
+      - name: Install with develop
+        id: develop
+        if: matrix.ref == 'develop'
+        continue-on-error: true
+        uses: shivammathur/setup-php@68657fad0771e31aeb73366bb4996da9985b8681
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.exts }}
+          tools: none
+      - name: Inspect PHP, installed extension versions and APT sources
+        shell: bash
+        env:
+          TARGET: ${{ matrix.php }}
+          EXTS: ${{ matrix.exts }}
+          STATUS: ${{ matrix.ref == 'release' && steps.release.outcome || steps.develop.outcome }}
+        run: |
+          echo "Install outcome $STATUS"
+          grep -Eh '^(URIs:|deb )' /etc/apt/sources.list.d/*php* || true
+          if ! command -v php; then echo 'PHP binary missing'; exit 0; fi
+          php -v
+          php -m | grep -Ei 'ast|ds|swoole|oauth|opentelemetry|tideways|xhprof' || true
+          for ext in ${EXTS//,/ }; do
+            echo "CHECK $ext"
+            apt-cache policy "php$TARGET-$ext" | head -8
+            # shellcheck disable=SC2016
+            php -r 'echo "Result ",$argv[1]," ",phpversion($argv[1]) ?: "unavailable",PHP_EOL;' "$ext"
+          done
