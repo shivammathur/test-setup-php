@@ -1,0 +1,309 @@
+name: Verify APT mirror isolation and shell scripts
+on: push
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  packages:
+    name: PHP ${{ matrix.php }} / ${{ matrix.image || 'hosted' }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'debian:13']
+        php: ['8.2']
+        include:
+          - {os: ubuntu-22.04, php: '8.1'}
+          - {os: ubuntu-22.04-arm, php: '8.1'}
+          - {os: ubuntu-24.04, php: '8.2', image: ''}
+          - {os: ubuntu-24.04-arm, php: '8.2', image: ''}
+          - {os: ubuntu-26.04, php: '8.2'}
+          - {os: ubuntu-26.04-arm, php: '8.2'}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      EXPECTED: ${{ matrix.php }}
+      SYMBOLS: ${{ startsWith(matrix.image, 'debian:') }}
+    steps:
+      - name: Check out the exact action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 8ce3d329846096cf7297eb2c190f7ec74c29e0de
+          path: action
+          persist-credentials: false
+      - name: Verify scripts and simulate an available apt-fast
+        run: |
+          sha256sum -c <<'HASHES'
+          72dbe6f83988461387d480afb7bc837b99badf9874f57dfaa135decc1262834e  action/src/scripts/linux.sh
+          4c46194503abaf354f25bfecf2e05bb30015a505d967a754e7e9dd7d13ee4e2c  action/src/scripts/tools/ppa.sh
+          HASHES
+          command -v apt-fast || true
+          mkdir -p "$RUNNER_TEMP/test-bin"
+          printf '#!/bin/sh\ntouch /tmp/apt-fast-invoked\nexit 95\n' > "$RUNNER_TEMP/test-bin/apt-fast"
+          chmod +x "$RUNNER_TEMP/test-bin/apt-fast"
+          echo "$RUNNER_TEMP/test-bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/test-bin:$PATH"
+          command -v apt-fast
+          # shellcheck disable=SC1090
+          source <(sed -n '/^set_apt_install()/,/^}/p' action/src/scripts/linux.sh)
+          export debconf_fix=DEBIAN_FRONTEND=noninteractive
+          set_apt_install
+          # Verify the argument boundaries used by install_packages.
+          # shellcheck disable=SC2086
+          set -- $apt_install
+          test "$#" = 8
+          test "$*" = 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confnew'
+      - name: Install packaged PHP and extensions
+        uses: shivammathur/setup-php@8ce3d329846096cf7297eb2c190f7ec74c29e0de
+        id: php
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ast, uuid, sqlite3
+          tools: none
+        env:
+          runner: ${{ matrix.image && 'self-hosted' || 'github' }}
+          use_builds_cache: 'false'
+          update: 'true'
+          debug: ${{ env.SYMBOLS }}
+          verbose: 'true'
+          fail_fast: 'true'
+      - name: Inspect installed packages and exercise loaded extensions
+        env:
+          REPORTED: ${{ steps.php.outputs.php-version }}
+        run: |
+          test ! -e /tmp/apt-fast-invoked
+          php -v
+          [[ "$REPORTED" == "$EXPECTED".* ]]
+          # shellcheck disable=SC2016
+          php -r '
+            if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("EXPECTED")) exit(1);
+            foreach (["ast", "uuid", "sqlite3"] as $ext) {
+              if (!extension_loaded($ext)) exit(2);
+              echo $ext, " ", phpversion($ext), "\n";
+            }
+            if (!uuid_is_valid(uuid_create())) exit(3);
+            if (!(new SQLite3(":memory:"))->querySingle("SELECT 1")) exit(4);
+            if (count(ast\get_supported_versions()) < 1) exit(5);'
+          packages=(cli dev ast uuid sqlite3)
+          if [[ "$SYMBOLS" == true ]]; then packages+=(cli-dbgsym); fi
+          for package in "${packages[@]}"; do
+            dpkg-query -W -f='${Status} ${Package} ${Version} ${Architecture}\n' "php$EXPECTED-$package" | grep '^install ok installed'
+          done
+          sudo apt-get check
+          apt-cache policy "php$EXPECTED-cli"
+      - name: Reuse source and validate the actual deb
+        run: |
+          . /etc/os-release
+          . action/src/scripts/unix.sh
+          . action/src/scripts/tools/ppa.sh
+          export runner=self-hosted
+          add_ppa ondrej/php
+          check_ppa ondrej/php
+          test -s "$check_lists_file"
+          grep -E '^(URIs|Suites|Architectures|Types|deb )' "$check_lists_file"
+          # shellcheck disable=SC2016
+          apt-get indextargets --format '$(REPO_URI)' 'Identifier: Packages' | grep -E '(packages\.sury\.org/php/|mirror\+copy:/etc/apt/setup-php-sury-mirrors.txt/|ppa\.setup-php\.com/sury/)' > /tmp/php-targets
+          cat /tmp/php-targets
+          test "$(wc -l < /tmp/php-targets)" = 1
+          mkdir -p "$RUNNER_TEMP/download"
+          cd "$RUNNER_TEMP/download"
+          opts=()
+          if grep -q 'mirror+copy:' /tmp/php-targets; then
+            opts=(-o Acquire::Retries=0 -o Acquire::https::Proxy::packages.sury.org=http://127.0.0.1:1/)
+          fi
+          apt-get "${opts[@]}" download "php$EXPECTED-ast"
+          dpkg-deb -f ./*.deb Package Version Architecture
+          test "$(dpkg-deb -f ./*.deb Package)" = "php$EXPECTED-ast"
+          test "$(dpkg-deb -f ./*.deb Architecture)" = "$(dpkg --print-architecture)"
+          test "$(dpkg-deb -f ./*.deb Version)" = "$(dpkg-query -W -f='${Version}' "php$EXPECTED-ast")"
+      - name: Verify migration, rollback and repeated setup
+        if: matrix.image != ''
+        run: |
+          . /etc/os-release
+          . action/src/scripts/unix.sh
+          . action/src/scripts/tools/ppa.sh
+          export runner=self-hosted
+          tmp=$(mktemp -d)
+          chmod 755 "$tmp"
+          export list_dir="$tmp/sources.list.d" key_dir="$tmp/keys"
+          mkdir "$list_dir" "$key_dir"
+          cat > "$list_dir/shared.list" <<EOF
+          deb https://ppa.launchpadcontent.net/ondrej/php/ubuntu $VERSION_CODENAME main
+          deb https://unrelated.invalid/archive $VERSION_CODENAME main
+          EOF
+          if [[ "$ID" = ubuntu ]]; then
+            echo "deb mirror+file:/etc/apt/setup-php-sury-mirrors.txt $VERSION_CODENAME main" > "$list_dir/old-mirror.list"
+          fi
+          cp "$list_dir/shared.list" "$tmp/initial"
+          printf 'Types: deb\nURIs: https://unrelated.invalid/other\nSuites: %s\nComponents: main\n' "$VERSION_CODENAME" > "$list_dir/php.sources"
+          cp "$list_dir/php.sources" "$tmp/original"
+          # Fail only the final install to exercise the restoration of the previous list.
+          # shellcheck disable=SC2329
+          sudo() {
+            if [[ "$1" == install && "${!#}" == "$list_dir/setup-php-php.sources" ]]; then
+              touch "$tmp/blocked"
+              return 1
+            fi
+            /usr/bin/sudo "$@"
+          }
+          if add_ppa ondrej/php; then exit 1; fi
+          test -f "$tmp/blocked"
+          cmp "$list_dir/shared.list" "$tmp/initial"
+          cmp "$list_dir/php.sources" "$tmp/original"
+          if [[ "$ID" = ubuntu ]]; then test -s "$list_dir/old-mirror.list"; fi
+          unset -f sudo
+          add_ppa ondrej/php
+          add_ppa ondrej/php
+          update_ppa ondrej/php
+          check_ppa ondrej/php
+          test "$check_lists_file" = "$list_dir/setup-php-php.sources"
+          cmp "$list_dir/php.sources" "$tmp/original"
+          if [[ "$ID" = ubuntu ]]; then
+            test ! -e "$list_dir/old-mirror.list"
+            grep -F 'URIs: mirror+copy:/etc/apt/setup-php-sury-mirrors.txt' "$check_lists_file"
+          fi
+          tail -1 "$tmp/initial" | cmp - "$list_dir/shared.list"
+          grep -E '^(URIs|Suites|Architectures|Types)' "$check_lists_file"
+
+  jammy:
+    name: Jammy upgrade / PHP ${{ matrix.php }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+        php: ['8.1', '8.2']
+    env:
+      EXPECTED: ${{ matrix.php }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Check the runner package manager and PHP
+        run: |
+          command -v apt-fast || true
+          apt-get --version
+          php -v
+      - name: Install PHP with the existing package managers on PATH
+        uses: shivammathur/setup-php@8ce3d329846096cf7297eb2c190f7ec74c29e0de
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ast, uuid, sqlite3
+          tools: none
+        env:
+          runner: github
+          use_builds_cache: 'false'
+          update: 'true'
+          fail-fast: 'true'
+          verbose: 'true'
+      - name: Check the actual packages and runtime
+        run: |
+          php -v
+          php --ri ast
+          php --ri uuid
+          php --ri sqlite3
+          # shellcheck disable=SC2016
+          php -r 'if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("EXPECTED")) exit(1);'
+          for ext in cli dev ast uuid sqlite3; do
+            dpkg-query -W -f='${Status} ${Package} ${Version} ${Architecture}\n' "php$EXPECTED-$ext" | grep '^install ok installed.*debsuryorg'
+          done
+          sudo apt-get check
+          apt-get download "php$EXPECTED-ast"
+          dpkg-deb -f php*.deb Package Version Architecture
+          test "$(dpkg-deb -f php*.deb Architecture)" = "$(dpkg --print-architecture)"
+      - name: Show package manager results
+        if: always()
+        run: sudo tail -30 /var/log/apt/term.log
+
+  scripts:
+    name: ${{ matrix.case }} / PHP ${{ matrix.php }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {case: PHP INI, os: ubuntu-22.04, php: '8.1', extensions: 'ast, uuid', modules: 'ast uuid'}
+          - {case: PHP INI, os: ubuntu-24.04-arm, php: '8.2', extensions: 'ast, uuid', modules: 'ast uuid'}
+          - {case: HTTP, os: ubuntu-24.04, php: '8.3', extensions: 'pecl_http-4.3.1', modules: 'http raphf'}
+          - {case: HTTP, os: ubuntu-26.04, php: '8.4', extensions: 'pecl_http-4.3.1', modules: 'http raphf'}
+          - {case: CUBRID, os: ubuntu-22.04, php: '7.4', extensions: cubrid, modules: cubrid}
+          - {case: PDO CUBRID, os: ubuntu-22.04, php: '7.2', extensions: pdo_cubrid, modules: pdo_cubrid}
+          - {case: SQL Server, os: ubuntu-24.04, php: '8.5', extensions: pdo_sqlsrv, modules: pdo_sqlsrv}
+          - {case: IBM DB2, os: macos-15, php: '8.4', extensions: 'ibm_db2, pdo_ibm', modules: 'ibm_db2 pdo_ibm'}
+          - {case: Pinned tools, os: ubuntu-24.04, php: '8.4', tools: 'phpstan:2.4.0, mago:1.66.3', modules: phpstan_turbo}
+          - {case: Latest Mago, os: ubuntu-24.04-arm, php: '8.3', tools: 'mago, phpstan:2.4.0', modules: phpstan_turbo}
+          - {case: Latest Mago, os: macos-15, php: '8.4', tools: 'mago, phpstan:2.4.0', modules: phpstan_turbo}
+          - {case: PHPStan without Turbo, os: macos-15-intel, php: '8.1', tools: 'phpstan:2.1.32'}
+    env:
+      EXPECTED: ${{ matrix.php }}
+      MODULES: ${{ matrix.modules }}
+      fail_fast: 'true'
+      update: 'false'
+    steps:
+      - name: Set up PHP with extensions and tools
+        id: php
+        uses: shivammathur/setup-php@8ce3d329846096cf7297eb2c190f7ec74c29e0de
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          tools: ${{ matrix.tools || 'none' }}
+          ini-file: ${{ matrix.case == 'PHP INI' && 'development' || 'production' }}
+          coverage: none
+      - name: Verify the loaded modules and their versions
+        env:
+          REPORTED: ${{ steps.php.outputs.php-version }}
+        run: |
+          php -v
+          [[ "$REPORTED" == "$EXPECTED".* ]]
+          # shellcheck disable=SC2016
+          php -r '
+            if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("EXPECTED")) exit(1);
+            foreach (array_filter(explode(" ", getenv("MODULES"))) as $module) {
+              if (!extension_loaded($module)) throw new Exception("Missing ".$module);
+              echo $module, " ", phpversion($module), PHP_EOL;
+            }
+            if (extension_loaded("http") && phpversion("http") !== "4.3.1") exit(2);
+          '
+      - name: Execute the installed tools
+        if: matrix.tools
+        env:
+          TOOLS: ${{ matrix.tools }}
+        run: |
+          if [[ "$TOOLS" == *mago* ]]; then
+            mago --version | tee mago-version
+            if [[ "$TOOLS" == *mago:* ]]; then grep -F '1.66.3' mago-version; fi
+          fi
+          phpstan --version | tee phpstan-version
+          if [[ "$TOOLS" == *2.4.0* ]]; then grep -F 2.4.0 phpstan-version; else grep -F 2.1.32 phpstan-version; fi
+          # shellcheck disable=SC2016
+          printf '<?php\nfunction twice(int $n): int { return $n * 2; }\n' > example.php
+          phpstan analyse --no-progress --level=5 example.php
+      - name: Verify the development template
+        if: matrix.case == 'PHP INI'
+        run: test "$(cat "/usr/lib/php/$EXPECTED/php.ini-current")" = development
+      - name: Switch to production or reuse the pinned HTTP version
+        if: matrix.case == 'PHP INI' || matrix.case == 'HTTP'
+        uses: shivammathur/setup-php@8ce3d329846096cf7297eb2c190f7ec74c29e0de
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          ini-file: production
+          tools: none
+          coverage: none
+      - name: Check production and the reused extensions
+        if: matrix.case == 'PHP INI' || matrix.case == 'HTTP'
+        run: |
+          test "$(cat "/usr/lib/php/$EXPECTED/php.ini-current")" = production
+          # shellcheck disable=SC2016
+          php -r '
+            foreach (explode(" ", getenv("MODULES")) as $module) {
+              if (!extension_loaded($module)) throw new Exception("Missing ".$module);
+              echo $module, " ", phpversion($module), PHP_EOL;
+            }
+            if (extension_loaded("http") && phpversion("http") !== "4.3.1") exit(2);
+          '
