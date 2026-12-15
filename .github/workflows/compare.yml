@@ -1,0 +1,96 @@
+name: Compare public workflow inputs on 2.40.0 and develop
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    name: "${{ matrix.rev }} ${{ matrix.test.project }} PHP ${{ matrix.test.php }}"
+    runs-on: ${{ matrix.test.os }}
+    container: ${{ matrix.test.image }}
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [release, develop]
+        test:
+          - {"project":"atom","php":"8.3","ext":"apcu, opcache","os":"ubuntu-24.04","image":"","coverage":"none"}
+          - {"project":"collector","php":"8.2","ext":"","os":"ubuntu-latest","image":"","ini":"post_max_size=256M, max_execution_time=180","coverage":"pcov"}
+          - {"project":"collector","php":"8.3","ext":"","os":"ubuntu-latest","image":"","ini":"post_max_size=256M, max_execution_time=180","coverage":"pcov"}
+          - {"project":"php-file-hash-map","php":"8.1","ext":"","os":"ubuntu-latest","image":""}
+          - {"project":"evetools","php":"8.5","ext":"amqp, apcu, intl, pdo_pgsql, redis, sodium, uuid, zip","os":"ubuntu-24.04","image":"","ini":"memory_limit=512M","coverage":"pcov","tools":"composer:v2"}
+          - {"project":"fossology","php":"8.1","ext":"gettext, mbstring, gd, json, xml, zip, pgsql, curl, uuid, posix, sqlite3","os":"ubuntu-22.04","image":""}
+          - {"project":"redis-cache","php":"7.2","ext":"msgpack, igbinary, redis-5.3.7","os":"ubuntu-latest","image":""}
+          - {"project":"pjson","php":"8.1","ext":"pdo, pdo_sqlite","os":"ubuntu-latest","image":"ubuntu:latest"}
+          - {"project":"ttcache","php":"8.0","ext":"memcached, redis","os":"ubuntu-latest","image":"ubuntu:latest"}
+          - {"project":"ttcache","php":"8.1","ext":"memcached, redis","os":"ubuntu-latest","image":"ubuntu:latest"}
+          - {"project":"ttcache","php":"8.2","ext":"memcached, redis","os":"ubuntu-latest","image":"ubuntu:latest"}
+          - {"project":"Transpory","php":"8.2","ext":"mbstring, pgsql, pdo_pgsql, gd","os":"ubuntu-latest","image":"ubuntu:24.04","coverage":"none"}
+          - {"project":"dynamo-db-event-store","php":"8.2","ext":"","os":"ubuntu-latest","image":"ubuntu:latest","tools":"composer","coverage":"xdebug"}
+          - {"project":"moggi","php":"8.6","ext":"bcmath, mbstring, zip, phar, ctype, intl","os":"ubuntu-24.04","image":"ubuntu:22.04","tools":"pie","ini":"memory_limit=1G","coverage":"none"}
+          - {"project":"compatinfo-db","php":"8.5","ext":"apcu,ast,bcmath,bz2,calendar,core,ctype,curl,date,dom,enchant,exif,fileinfo,filter,ftp,gd,gettext,gmp,hash,iconv,imap,intl,json,ldap,libxml,lzf,mbstring,mongodb,msgpack,mysqli,opcache,openssl,pcntl,pcre,pdo,pgsql,phar,posix,random,raphf,pecl_http,readline,redis,reflection,session,shmop,simplexml,sockets,spl,sqlite3,ssh2-beta,standard,sysvmsg,sysvsem,sysvshm,tokenizer,uuid,xhprof,xml,xmldiff,xmlreader,xmlwriter,xpass,xsl,yac,zip,zlib","os":"ubuntu-24.04","image":"","tools":"phpunit:13"}
+    steps:
+      - name: Prepare public workflow dependencies
+        if: matrix.test.project == 'dynamo-db-event-store' || matrix.test.project == 'moggi' || matrix.test.project == 'compatinfo-db'
+        shell: bash
+        env:
+          PROJECT: ${{ matrix.test.project }}
+        run: |
+          case "$PROJECT" in
+            dynamo-db-event-store) apt-get update && apt-get install -y --no-install-recommends git ;;
+            moggi) apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl unzip zstd sudo ;;
+            compatinfo-db) sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssh2-1-dev librdkafka-dev ;;
+          esac
+      - name: Setup PHP using release
+        if: matrix.rev == 'release'
+        id: release
+        continue-on-error: true
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: ${{ matrix.test.ext }}
+          tools: ${{ matrix.test.tools }}
+          ini-values: ${{ matrix.test.ini }}
+          coverage: ${{ matrix.test.coverage }}
+      - name: Setup PHP using develop
+        if: matrix.rev == 'develop'
+        id: develop
+        continue-on-error: true
+        uses: shivammathur/setup-php@60109af8029eefbd50a43b210e8437449de83e74
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: ${{ matrix.test.ext }}
+          tools: ${{ matrix.test.tools }}
+          ini-values: ${{ matrix.test.ini }}
+          coverage: ${{ matrix.test.coverage }}
+      - name: Record runtime and modules on each revision
+        shell: bash
+        env:
+          OUTCOMES: ${{ steps.release.outcome }} ${{ steps.develop.outcome }}
+        run: |
+          echo "Outcomes $OUTCOMES"
+          cat /etc/os-release
+          ls /etc/apt/sources.list.d/
+          if command -v php; then
+            php -v
+            # shellcheck disable=SC2016
+            php -r 'foreach (get_loaded_extensions() as $m) {echo "Loaded $m ", phpversion($m), PHP_EOL;}'
+          fi
+          composer --version || true
+      - name: Check downstream package and service steps
+        if: always()
+        shell: bash
+        env:
+          PROJECT: ${{ matrix.test.project }}
+          SERIES: ${{ matrix.test.php }}
+        run: |
+          set +e
+          case "$PROJECT" in
+            atom) sudo apt update && sudo apt install -y php8.3-fpm && sudo service php8.3-fpm start && sudo service php8.3-fpm status ;;
+            collector) sudo apt update && sudo apt install -y "php$SERIES-gd" "php$SERIES-zip" "php$SERIES-mysql" ;;
+            php-file-hash-map) sudo apt install -y php8.1-xdebug ;;
+            redis-cache) sudo apt-get update && sudo apt-get install -y subversion ;;
+            moggi) pie --version && apt-get install -y --no-install-recommends clang binutils autoconf make pkg-config libzip-dev libonig-dev libicu-dev libsodium-dev re2c flex bison automake autopoint libtool zlib1g-dev ;;
+            *) exit 0 ;;
+          esac
+          echo "Downstream status $?"
+          php -v || true
