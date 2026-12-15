@@ -1,0 +1,70 @@
+name: Compare PHP 8.1 upgrades on Ubuntu 22.04
+on: push
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    name: PHP 8.1 / ${{ matrix.mode }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [previous, native, direct]
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      runner: github
+      use_builds_cache: 'false'
+      update: 'true'
+      fail-fast: 'true'
+      verbose: 'true'
+    steps:
+      - name: Check initial PHP and APT
+        run: |
+          php -v
+          apt-get --version
+          command -v apt-fast || true
+          apt-cache policy php8.1-cli
+      - name: Select a direct archive for comparison
+        if: matrix.mode == 'direct'
+        run: |
+          curl -fsSL --retry 3 https://packages.sury.org/php/apt.gpg | sudo tee /usr/share/keyrings/sury-php.gpg >/dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/sury-php.gpg] https://packages.sury.org/php/ jammy main' | sudo tee /etc/apt/sources.list.d/control.list
+      - name: Record package progress during setup
+        run: |
+          cat > "$RUNNER_TEMP/observe.sh" <<'SCRIPT'
+          for i in {1..17}; do
+            sleep 15
+            date -u
+            ps -eo pid,ppid,etimes,state,wchan:23,comm | grep -E 'debconf|php|apt|sudo|dpkg|curl|systemctl|service|mirror|https|restart|aria2|dialog|debconf|whiptail|invoke|apache|perl|bash' || true
+            sudo tail -3 /var/log/dpkg.log
+            sudo tail -2 /var/log/apt/term.log
+            sudo du -sh /var/cache/apt/archives/partial
+          done
+          SCRIPT
+          nohup bash "$RUNNER_TEMP/observe.sh" > "$RUNNER_TEMP/progress" 2>&1 </dev/null &
+      - name: Upgrade with the previous release of the scripts
+        if: matrix.mode == 'previous'
+        timeout-minutes: 5
+        uses: shivammathur/setup-php@90cf1bc60f507bcaa49903f390f5f11308df2748
+        with:
+          php-version: '8.1'
+          extensions: ast, uuid, sqlite3
+          tools: none
+      - name: Upgrade with the current scripts
+        if: matrix.mode != 'previous'
+        timeout-minutes: 5
+        uses: shivammathur/setup-php@8d1a193b42bcb9bb01cc5a1bc6408ad747222ab7
+        with:
+          php-version: '8.1'
+          extensions: ast, uuid, sqlite3
+          tools: none
+      - name: Check progress and installed versions
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/progress"
+          sudo tail -30 /var/log/apt/term.log
+          dpkg-query -W php8.1-cli php8.1-ast php8.1-uuid php8.1-sqlite3
+          php -v
+          php --ri ast
+          php --ri uuid
