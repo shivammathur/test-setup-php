@@ -1,0 +1,72 @@
+name: Build Xdebug release sources with GCC 15
+on: push
+permissions:
+  contents: read
+jobs:
+  builds:
+    name: PHP ${{ matrix.php }} Xdebug ${{ matrix.pins }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {php: '7.4', pins: '2.9.0 2.9.8'}
+          - {php: '8.0', pins: '3.0.0 3.0.1 3.0.2'}
+          - {php: '8.0', pins: '3.0.3 3.0.4'}
+          - {php: '8.1', pins: '3.1.0 3.1.1 3.1.2 3.1.3'}
+          - {php: '8.1', pins: '3.1.4 3.1.5 3.1.6'}
+          - {php: '8.1', pins: '3.2.0 3.2.1 3.2.2'}
+          - {php: '8.1', pins: '3.3.0 3.3.1 3.3.2'}
+          - {php: '8.1', pins: '3.4.0alpha1 3.4.0beta1 3.4.0'}
+          - {php: '8.1', pins: '3.4.1 3.4.2 3.4.3 3.4.4'}
+          - {php: '8.1', pins: '3.4.5 3.4.6 3.4.7'}
+          - {php: '8.1', pins: '3.5.0 3.5.1 3.5.3'}
+    steps:
+      - uses: shivammathur/setup-php@0b981a410504c917081cc3043172fc0dcb557725
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+          coverage: none
+      - name: Compile each clean release and load only its own shared object
+        env:
+          PINS: ${{ matrix.pins }}
+        run: |
+          set -euo pipefail
+          gcc-15 --version
+          gcc-15 -dM -E -x c /dev/null | grep __STDC_VERSION__
+          php -n -v
+          php-config --version
+          build_xdebug() {
+            local mode=$1 flags='-O0'
+            if [[ "$mode" == gnu17 ]]; then flags+=' -std=gnu17'; fi
+            if ! CC=gcc-15 CFLAGS="$flags" ./configure --with-php-config="$(command -v php-config)" >configure.log 2>&1; then
+              tail -12 configure.log
+              return 1
+            fi
+            if ! make -j"$(nproc)" >make.log 2>&1; then
+              echo "FAILED $pin $mode"
+              grep -E 'error:|note: .*declared' make.log | head -8 || tail -8 make.log
+              return 1
+            fi
+            local actual
+            actual=$(php -n -d "zend_extension=$PWD/modules/xdebug.so" -r 'echo phpversion("xdebug");') || return 1
+            echo "LOADED $pin $mode $actual"
+            [[ "$actual" == "$pin" ]]
+          }
+          for pin in $PINS; do
+            mkdir "$pin"
+            pushd "$pin"
+            if [[ "$pin" == 3.4.0alpha1 ]]; then
+              curl -fsSL --retry 2 "https://codeload.github.com/xdebug/xdebug/tar.gz/refs/tags/$pin" | tar xz --strip-components=1
+            else
+              curl -fsSL --retry 2 "https://pecl.php.net/get/xdebug-$pin.tgz" | tar xz --strip-components=1 "xdebug-$pin"
+            fi
+            grep -hE 'xdebug_develop_minit\(' src/develop/develop.h xdebug.c || true
+            phpize >phpize.log 2>&1 || { tail -12 phpize.log; exit 1; }
+            if ! build_xdebug default; then
+              make clean >/dev/null
+              build_xdebug gnu17
+            fi
+            popd
+          done
