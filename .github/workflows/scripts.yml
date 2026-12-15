@@ -1,0 +1,93 @@
+name: Verify setup-php shell scripts
+on: push
+permissions:
+  contents: read
+jobs:
+  scripts:
+    name: ${{ matrix.case }} / PHP ${{ matrix.php }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {case: PHP INI, os: ubuntu-22.04, php: '8.1', extensions: 'ast, uuid', modules: 'ast uuid'}
+          - {case: PHP INI, os: ubuntu-24.04-arm, php: '8.2', extensions: 'ast, uuid', modules: 'ast uuid'}
+          - {case: HTTP, os: ubuntu-24.04, php: '8.3', extensions: 'pecl_http-4.3.1', modules: 'http raphf'}
+          - {case: HTTP, os: ubuntu-26.04, php: '8.4', extensions: 'pecl_http-4.3.1', modules: 'http raphf'}
+          - {case: CUBRID, os: ubuntu-22.04, php: '7.4', extensions: cubrid, modules: cubrid}
+          - {case: PDO CUBRID, os: ubuntu-22.04, php: '7.2', extensions: pdo_cubrid, modules: pdo_cubrid}
+          - {case: SQL Server, os: ubuntu-24.04, php: '8.5', extensions: pdo_sqlsrv, modules: pdo_sqlsrv}
+          - {case: IBM DB2, os: macos-15, php: '8.4', extensions: 'ibm_db2, pdo_ibm', modules: 'ibm_db2 pdo_ibm'}
+          - {case: Pinned tools, os: ubuntu-24.04, php: '8.4', tools: 'phpstan:2.4.0, mago:1.66.3', modules: phpstan_turbo}
+          - {case: Latest Mago, os: ubuntu-24.04-arm, php: '8.3', tools: 'mago, phpstan:2.4.0', modules: phpstan_turbo}
+          - {case: Latest Mago, os: macos-15, php: '8.4', tools: 'mago, phpstan:2.4.0', modules: phpstan_turbo}
+          - {case: PHPStan without Turbo, os: macos-15-intel, php: '8.1', tools: 'phpstan:2.1.32'}
+    env:
+      EXPECTED: ${{ matrix.php }}
+      MODULES: ${{ matrix.modules }}
+      fail_fast: 'true'
+      update: 'false'
+    steps:
+      - name: Set up PHP with extensions and tools
+        id: php
+        uses: shivammathur/setup-php@8d1a193b42bcb9bb01cc5a1bc6408ad747222ab7
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          tools: ${{ matrix.tools || 'none' }}
+          ini-file: ${{ matrix.case == 'PHP INI' && 'development' || 'production' }}
+          coverage: none
+      - name: Verify the loaded modules and their versions
+        env:
+          REPORTED: ${{ steps.php.outputs.php-version }}
+        run: |
+          php -v
+          [[ "$REPORTED" == "$EXPECTED".* ]]
+          # shellcheck disable=SC2016
+          php -r '
+            if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("EXPECTED")) exit(1);
+            foreach (array_filter(explode(" ", getenv("MODULES"))) as $module) {
+              if (!extension_loaded($module)) throw new Exception("Missing ".$module);
+              echo $module, " ", phpversion($module), PHP_EOL;
+            }
+            if (extension_loaded("http") && phpversion("http") !== "4.3.1") exit(2);
+          '
+      - name: Execute the installed tools
+        if: matrix.tools
+        env:
+          TOOLS: ${{ matrix.tools }}
+        run: |
+          if [[ "$TOOLS" == *mago* ]]; then
+            mago --version | tee mago-version
+            if [[ "$TOOLS" == *mago:* ]]; then grep -F '1.66.3' mago-version; fi
+          fi
+          phpstan --version | tee phpstan-version
+          if [[ "$TOOLS" == *2.4.0* ]]; then grep -F 2.4.0 phpstan-version; else grep -F 2.1.32 phpstan-version; fi
+          # shellcheck disable=SC2016
+          printf '<?php\nfunction twice(int $n): int { return $n * 2; }\n' > example.php
+          phpstan analyse --no-progress --level=5 example.php
+      - name: Verify the development template
+        if: matrix.case == 'PHP INI'
+        run: test "$(cat "/usr/lib/php/$EXPECTED/php.ini-current")" = development
+      - name: Switch to production or reuse the pinned HTTP version
+        if: matrix.case == 'PHP INI' || matrix.case == 'HTTP'
+        uses: shivammathur/setup-php@8d1a193b42bcb9bb01cc5a1bc6408ad747222ab7
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          ini-file: production
+          tools: none
+          coverage: none
+      - name: Check production and the reused extensions
+        if: matrix.case == 'PHP INI' || matrix.case == 'HTTP'
+        run: |
+          test "$(cat "/usr/lib/php/$EXPECTED/php.ini-current")" = production
+          # shellcheck disable=SC2016
+          php -r '
+            foreach (explode(" ", getenv("MODULES")) as $module) {
+              if (!extension_loaded($module)) throw new Exception("Missing ".$module);
+              echo $module, " ", phpversion($module), PHP_EOL;
+            }
+            if (extension_loaded("http") && phpversion("http") !== "4.3.1") exit(2);
+          '
