@@ -1,0 +1,59 @@
+name: Verify Xdebug versions on Linux
+on: push
+permissions:
+  contents: read
+jobs:
+  xdebug:
+    name: PHP ${{ matrix.php }} Xdebug ${{ matrix.pin }} (${{ matrix.kind }})
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {"php":"7.4","pin":"2.9.8","kind":"control"}
+          - {"php":"8.0","pin":"3.0.0","kind":"PECL"}
+          - {"php":"8.0","pin":"3.0.1","kind":"PECL"}
+          - {"php":"8.0","pin":"3.0.2","kind":"PECL"}
+          - {"php":"8.0","pin":"3.0.3","kind":"PECL"}
+          - {"php":"8.0","pin":"3.0.4","kind":"PECL"}
+          - {"php":"8.1","pin":"3.1.0","kind":"PECL"}
+          - {"php":"8.1","pin":"3.1.1","kind":"PECL"}
+          - {"php":"8.1","pin":"3.1.2","kind":"PECL"}
+          - {"php":"8.1","pin":"3.1.3","kind":"PECL"}
+          - {"php":"8.1","pin":"3.1.4","kind":"PECL"}
+          - {"php":"8.1","pin":"3.1.5","kind":"PECL"}
+          - {"php":"8.1","pin":"3.1.6","kind":"PECL"}
+          - {"php":"8.1.1","pin":"3.2.0","kind":"Netframe","extensions":"xdebug-3.2.0, openssl, pdo, pdo_mysql, mbstring, tokenizer, xml, zip, bz2, imagick"}
+          - {"php":"8.1","pin":"3.2.1","kind":"PECL"}
+          - {"php":"8.1","pin":"3.2.2","kind":"PECL"}
+          - {"php":"8.1","pin":"3.3.0","kind":"PECL"}
+          - {"php":"8.1","pin":"3.3.1","kind":"PECL"}
+          - {"php":"8.1","pin":"3.3.2","kind":"PECL"}
+          - {"php":"8.1","pin":"3.4.0","kind":"control"}
+          - {"php":"8.3","pin":"3.3.2","kind":"extra options","options":"CC=gcc-15"}
+          - {"php":"8.1","pin":"3.2.0","kind":"Git tag","extensions":"xdebug-xdebug/xdebug@3.2.0"}
+          - {"php":"8.1","pin":"3.2.2","kind":"custom flags","extensions":"xdebug-xdebug/xdebug@3.2.2","options":"CFLAGS=-std=gnu11"}
+          - {"php":"8.1","pin":"3.2.0","kind":"older GCC","os":"ubuntu-24.04"}
+    steps:
+      - name: Check compiler
+        run: |
+          gcc --version
+          gcc -dM -E -x c /dev/null | grep __STDC_VERSION__
+      - name: Install pinned Xdebug
+        uses: shivammathur/setup-php@90cf1bc60f507bcaa49903f390f5f11308df2748
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions || format('xdebug-{0}', matrix.pin) }}
+        env:
+          fail-fast: 'true'
+          XDEBUG_CONFIGURE_PREFIX_OPTS: ${{ matrix.options || '' }}
+      - name: Verify loaded Xdebug
+        if: always()
+        env:
+          PIN: ${{ matrix.pin }}
+        run: |
+          php -v
+          actual=$(php -r 'echo phpversion("xdebug");')
+          echo "Requested $PIN and loaded $actual"
+          test "$actual" = "$PIN"
