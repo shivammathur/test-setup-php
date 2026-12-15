@@ -1,0 +1,145 @@
+name: PHPUnit diagnostics, legacy extension packages and macOS builds
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+
+jobs:
+  annotations:
+    name: PHPUnit on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: shivammathur/setup-php@0b981a410504c917081cc3043172fc0dcb557725
+        with:
+          php-version: '8.4'
+          tools: phpunit:12
+          coverage: none
+      - name: Generate nine incomplete and three skipped tests
+        run: |
+          cat > OutcomesTest.php <<'PHP'
+          <?php
+          use PHPUnit\Framework\TestCase;
+          use PHPUnit\Framework\Attributes\DataProvider;
+          final class OutcomesTest extends TestCase {
+              public static function cases(): iterable {
+                  foreach (range(1, 12) as $n) {
+                      yield "case $n" => [$n];
+                  }
+              }
+              #[DataProvider('cases')]
+              public function testOutcome(int $n): void {
+                  if ($n <= 9) {
+                      self::markTestIncomplete("reason for incomplete $n");
+                  }
+                  self::markTestSkipped("reason for skipped $n");
+              }
+          }
+          PHP
+          echo "::add-matcher::$RUNNER_TOOL_CACHE/phpunit.json"
+      - name: Verify output and inspect the live annotations
+        run: |
+          phpunit --colors=never --display-incomplete --display-skipped OutcomesTest.php | tee results.txt
+          grep -F 'There were 9 incomplete tests:' results.txt
+          grep -F 'There were 3 skipped tests:' results.txt
+          test "$(grep -cE '^[0-9]+\) OutcomesTest::testOutcome' results.txt)" = 12
+
+  extensions:
+    name: PHP ${{ matrix.php }} with ${{ matrix.extensions }}
+    runs-on: ubuntu-24.04
+    container: shivammathur/node:noble@sha256:6f6097e29875a18945728914f46ddf234341c104371adc2470d6b1f1c15966b2
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {php: '7.0', extensions: 'ast, swoole', expected: 'ast=1.0.16 swoole=4.3.6'}
+          - {php: '7.1', extensions: 'ast, swoole', expected: 'ast=1.0.16 swoole=4.5.11'}
+          - {php: '7.2', extensions: swoole, expected: 'swoole=4.8.13'}
+          - {php: '7.3', extensions: 'ds, swoole', expected: 'ds=1.3.0 swoole=4.8.13'}
+          - {php: '7.4', extensions: 'ast, ds, swoole', expected: 'ast=apt ds=apt swoole=4.8.13'}
+          - {php: '8.0', extensions: swoole, expected: 'swoole=5.1.8'}
+          - {php: '8.1', extensions: swoole, expected: 'swoole=6.1.10'}
+          - {php: '7.3', extensions: ds-1.2.9, expected: 'ds=1.2.9'}
+    env:
+      runner: self-hosted
+      update: 'false'
+    steps:
+      - name: Reproduce a runner without the legacy PPA
+        run: |
+          rm -f /etc/apt/sources.list.d/ondrej-ubuntu-php-* /var/lib/apt/lists/*ondrej_php_*
+          php${{ matrix.php }} -v
+      - uses: shivammathur/setup-php@0b981a410504c917081cc3043172fc0dcb557725
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          tools: none
+      - name: Assert loaded versions and APT preference
+        shell: bash
+        env:
+          SERIES: ${{ matrix.php }}
+          EXPECTED: ${{ matrix.expected }}
+        run: |
+          php -r 'exit(PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION === getenv("SERIES") ? 0 : 1);'
+          for pair in $EXPECTED; do
+            module=$(cut -d= -f1 <<< "$pair")
+            version=$(cut -d= -f2 <<< "$pair")
+            actual=$(MODULE="$module" php -r 'if (!extension_loaded(getenv("MODULE"))) exit(1); echo phpversion(getenv("MODULE"));')
+            echo "PHP $SERIES $module=$actual"
+            if [[ $version == apt ]]; then
+              dpkg-query -W "php$SERIES-$module"
+            else
+              test "$actual" = "$version"
+            fi
+          done
+
+  macos:
+    name: PHP ${{ matrix.php }} ${{ matrix.variant }} to standard with update ${{ matrix.update }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {php: '8.4', variant: zts, update: 'true'}
+          - {php: '8.5', variant: zts, update: 'true'}
+          - {php: '8.5', variant: zts, update: 'false'}
+          - {php: '8.6', variant: debug, update: 'true'}
+          - {php: '8.6', variant: debug-zts, update: 'false'}
+    steps:
+      - uses: shivammathur/setup-php@0b981a410504c917081cc3043172fc0dcb557725
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+        env:
+          phpts: ${{ contains(matrix.variant, 'zts') && 'zts' || 'nts' }}
+          debug: ${{ contains(matrix.variant, 'debug') && 'true' || 'false' }}
+      - name: Assert initial build
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          php -v
+          php-config --extension-dir
+          php -r 'exit(PHP_ZTS == str_contains(getenv("VARIANT"), "zts") && PHP_DEBUG == str_contains(getenv("VARIANT"), "debug") ? 0 : 1);'
+          echo "INITIAL=$(php -r 'echo PHP_VERSION;')" >> "$GITHUB_ENV"
+      - uses: shivammathur/setup-php@0b981a410504c917081cc3043172fc0dcb557725
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+        env:
+          phpts: nts
+          debug: 'false'
+          update: ${{ matrix.update }}
+      - name: Assert standard NTS at the same patch
+        run: |
+          php -v
+          php-config --extension-dir
+          php -r 'printf("PHP %s after %s, ZTS=%d DEBUG=%d\n", PHP_VERSION, getenv("INITIAL"), PHP_ZTS, PHP_DEBUG); exit(!PHP_ZTS && !PHP_DEBUG && PHP_VERSION === getenv("INITIAL") ? 0 : 1);'
