@@ -1,0 +1,99 @@
+name: Compare desktop PHP and tool workflows
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    name: "${{ matrix.rev }} ${{ matrix.test.project }} PHP ${{ matrix.test.php }} ${{ matrix.test.os }}"
+    runs-on: ${{ matrix.test.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [release, develop]
+        test:
+          - {"project":"DuckDB","php":"8.4","os":"macos-latest","tools":"pie, phpize, php-config"}
+          - {"project":"DuckDB","php":"8.4","os":"windows-latest","tools":"pie, phpize, php-config"}
+          - {"project":"Cecil","php":"8.5","os":"macos-15","tools":"composer:v2, box","coverage":"none","ext":":psr, mbstring, intl, gettext, fileinfo, gd, sodium, exif, :redis, :relay"}
+          - {"project":"Cecil","php":"8.5","os":"windows-2025-vs2026","tools":"composer:v2, box","coverage":"none","ext":":psr, mbstring, intl, gettext, fileinfo, gd, sodium, exif, :redis, :relay"}
+          - {"project":"Moggi","php":"8.6","os":"macos-latest","tools":"pie","ext":"bcmath, mbstring, zip, phar, ctype, intl","coverage":"none","ini":"memory_limit=1G"}
+          - {"project":"Moggi","php":"8.6","os":"windows-2022","tools":"pie","ext":"bcmath, mbstring, zip, phar, ctype, intl","coverage":"none","ini":"memory_limit=1G"}
+          - {"project":"phpredis","php":"7.4","os":"macos-latest","tools":"none","ext":"json, :redis","coverage":"none"}
+          - {"project":"phpredis","php":"8.3","os":"macos-latest","tools":"none","ext":"json, :redis","coverage":"none"}
+          - {"project":"danog","php":"8.4","os":"macos-15","ts":"zts","ext":":mongodb","coverage":"none"}
+          - {"project":"danog","php":"8.5","os":"windows-2022","ts":"zts","ext":":mongodb","coverage":"none"}
+          - {"project":"JMESPath","php":"7.2","os":"windows-2025","tools":"composer","coverage":"none"}
+          - {"project":"JMESPath","php":"8.5","os":"windows-2025","tools":"composer","coverage":"none"}
+    steps:
+      - name: Set up the PIE runtime using release
+        if: matrix.rev == 'release' && matrix.test.project == 'phpredis'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: pie
+      - name: Set up the PIE runtime using develop
+        if: matrix.rev == 'develop' && matrix.test.project == 'phpredis'
+        uses: shivammathur/setup-php@90cf1bc60f507bcaa49903f390f5f11308df2748
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: pie
+      - name: Save PIE runtime paths
+        if: matrix.test.project == 'phpredis'
+        run: |
+          php -r 'echo "PIE_PHP=", realpath(PHP_BINARY), PHP_EOL;' >> "$GITHUB_ENV"
+          echo "SAVED_PIE=$(command -v pie)" >> "$GITHUB_ENV"
+      - name: Setup PHP using release
+        if: matrix.rev == 'release'
+        id: release
+        continue-on-error: true
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: ${{ matrix.test.ext }}
+          ini-values: ${{ matrix.test.ini }}
+          tools: ${{ matrix.test.tools }}
+          coverage: ${{ matrix.test.coverage }}
+        env:
+          phpts: ${{ matrix.test.ts || 'nts' }}
+      - name: Setup PHP using develop
+        if: matrix.rev == 'develop'
+        id: develop
+        continue-on-error: true
+        uses: shivammathur/setup-php@90cf1bc60f507bcaa49903f390f5f11308df2748
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: ${{ matrix.test.ext }}
+          ini-values: ${{ matrix.test.ini }}
+          tools: ${{ matrix.test.tools }}
+          coverage: ${{ matrix.test.coverage }}
+        env:
+          phpts: ${{ matrix.test.ts || 'nts' }}
+      - name: Inspect PHP
+        shell: bash
+        env:
+          OUTCOMES: ${{ steps.release.outcome }} ${{ steps.develop.outcome }}
+        run: |
+          echo "Outcomes $OUTCOMES"
+          php -v
+          php -r 'echo "Runtime ",PHP_VERSION," ZTS ",PHP_ZTS," OpenSSL ",(int)extension_loaded("openssl")," Redis ",(int)extension_loaded("redis")," MongoDB ",(int)extension_loaded("mongodb"),PHP_EOL;'
+      - name: Check the original PIE runtime
+        if: matrix.test.project == 'phpredis'
+        continue-on-error: true
+        run: |
+          "$PIE_PHP" "$SAVED_PIE" -V
+          php-config --version
+          phpize --version
+      - name: Check Composer
+        if: matrix.test.project != 'phpredis'
+        continue-on-error: true
+        run: composer --version
+      - name: Check PIE
+        if: matrix.test.project == 'Moggi' || matrix.test.project == 'DuckDB'
+        continue-on-error: true
+        run: pie -V
+      - name: Check Box
+        if: matrix.test.project == 'Cecil'
+        continue-on-error: true
+        run: box --version
