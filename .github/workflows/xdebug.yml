@@ -1,0 +1,73 @@
+name: Diagnose the PHP 8.1 Xdebug pin
+on: push
+permissions:
+  contents: read
+jobs:
+  xdebug:
+    name: "${{ matrix.os }} Xdebug ${{ matrix.pin }} ${{ matrix.mode }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, pin: '3.2.0', mode: diagnostic}
+          - {os: ubuntu-latest, pin: '3.2.0', mode: gnu17}
+          - {os: ubuntu-24.04, pin: '3.2.0', mode: default}
+          - {os: ubuntu-latest, pin: '3.2.2', mode: diagnostic}
+          - {os: ubuntu-latest, pin: '3.5.3', mode: default}
+    steps:
+      - name: Record compiler and runner
+        run: |
+          gcc --version
+          cat /etc/os-release
+      - name: Check out the exact setup-php commit for PECL diagnostics
+        if: matrix.mode == 'diagnostic'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 0b981a410504c917081cc3043172fc0dcb557725
+          persist-credentials: false
+          path: action
+      - name: Preserve PECL output in a file
+        if: matrix.mode == 'diagnostic'
+        run: |
+          sed -i '/pecl install -f -D/s@>/dev/null 2>&1@>/tmp/pecl-build.log 2>\&1@' action/src/scripts/extensions/add_extensions.sh
+          git -C action diff -- src/scripts/extensions/add_extensions.sh
+      - name: Capture the original build result
+        id: diagnostic
+        if: matrix.mode == 'diagnostic'
+        continue-on-error: true
+        uses: ./action
+        with:
+          php-version: '8.1.1'
+          extensions: xdebug-${{ matrix.pin }}, openssl, pdo, pdo_mysql, mbstring, tokenizer, xml, zip, bz2, imagick
+        env:
+          fail-fast: 'true'
+      - name: Check unmodified develop
+        if: matrix.mode != 'diagnostic'
+        uses: shivammathur/setup-php@0b981a410504c917081cc3043172fc0dcb557725
+        with:
+          php-version: '8.1.1'
+          extensions: xdebug-${{ matrix.pin }}, openssl, pdo, pdo_mysql, mbstring, tokenizer, xml, zip, bz2, imagick
+        env:
+          fail-fast: 'true'
+          XDEBUG_CONFIGURE_PREFIX_OPTS: "${{ matrix.mode == 'gnu17' && 'CFLAGS=-std=gnu17' || '' }}"
+      - name: Check the loaded module and PECL exit diagnostics
+        if: always()
+        env:
+          PIN: ${{ matrix.pin }}
+          BUILD_RESULT: ${{ steps.diagnostic.outcome }}
+        run: |
+          php -v
+          actual=$(php -r 'echo phpversion("xdebug");')
+          echo "Requested $PIN and loaded $actual"
+          if [[ -e /tmp/pecl-build.log ]]; then
+            grep -E 'error:|failed|ERROR:|install ok:|warning: ' /tmp/pecl-build.log | cut -c 1-210 | head -30 || true
+          fi
+          if [[ "$BUILD_RESULT" = failure ]]; then
+            test "$actual" != "$PIN"
+            grep -Eq 'error:|ERROR:' /tmp/pecl-build.log
+          else
+            test "$actual" = "$PIN"
+          fi
