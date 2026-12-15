@@ -1,0 +1,53 @@
+name: Verify packaged PHP on Jammy with the runner's apt-fast installed
+on: push
+permissions:
+  contents: read
+jobs:
+  packages:
+    name: PHP ${{ matrix.php }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+        php: ['8.1', '8.2']
+    env:
+      EXPECTED: ${{ matrix.php }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Check the runner package manager and PHP
+        run: |
+          command -v apt-fast || true
+          apt-get --version
+          php -v
+      - name: Install PHP with the existing package managers on PATH
+        uses: shivammathur/setup-php@8d1a193b42bcb9bb01cc5a1bc6408ad747222ab7
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ast, uuid, sqlite3
+          tools: none
+        env:
+          runner: github
+          use_builds_cache: 'false'
+          update: 'true'
+          fail-fast: 'true'
+          verbose: 'true'
+      - name: Check the actual packages and runtime
+        run: |
+          php -v
+          php --ri ast
+          php --ri uuid
+          php --ri sqlite3
+          # shellcheck disable=SC2016
+          php -r 'if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("EXPECTED")) exit(1);'
+          for ext in cli dev ast uuid sqlite3; do
+            dpkg-query -W -f='${Status} ${Package} ${Version} ${Architecture}\n' "php$EXPECTED-$ext" | grep '^install ok installed.*debsuryorg'
+          done
+          sudo apt-get check
+          apt-get download "php$EXPECTED-ast"
+          dpkg-deb -f php*.deb Package Version Architecture
+          test "$(dpkg-deb -f php*.deb Architecture)" = "$(dpkg --print-architecture)"
+      - name: Show package manager results
+        if: always()
+        run: sudo tail -30 /var/log/apt/term.log
