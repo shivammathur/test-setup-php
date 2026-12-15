@@ -1,0 +1,120 @@
+name: Compare public PHP extension and service workflows
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    name: "${{ matrix.rev }} ${{ matrix.test.project }} PHP ${{ matrix.test.php }}"
+    runs-on: ${{ matrix.test.os }}
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [release, develop]
+        test:
+          - {"project":"Ganesha","php":"8.1","ext":"apcu, redis-5.3.7, memcached, mongodb-1.21.1","os":"ubuntu-latest","fast":"true","tools":"composer"}
+          - {"project":"XHGui","php":"8.1","ext":"xdebug, mongodb-1.21.0","os":"ubuntu-22.04","fast":"true"}
+          - {"project":"XHGui","php":"8.3","ext":"xdebug, mongodb-1.21.0","os":"ubuntu-22.04","fast":"true"}
+          - {"project":"Codeception-Mongo","php":"8.5","ext":"mbstring, xml, dom, mongodb","os":"ubuntu-latest","fast":"true","tools":"pecl","coverage":"none","ini":"register_argc_argv=1"}
+          - {"project":"TarsPHP","php":"8.1","ext":"zip, redis, swoole-4.8.13, protobuf-4.33.6","os":"ubuntu-22.04","tools":"composer:v2","coverage":"none"}
+          - {"project":"incubator-avatar","php":"7.2","ext":"mbstring, intl, json, phalcon4","os":"ubuntu-latest","tools":"pecl"}
+          - {"project":"incubator-avatar","php":"7.4","ext":"mbstring, intl, json, phalcon4","os":"ubuntu-latest","tools":"pecl"}
+          - {"project":"os-app-router","php":"8.4","ext":"phalcon5, simplexml","os":"ubuntu-latest","tools":"none"}
+          - {"project":"yii2-realworld","php":"5.6","ext":"dom, json, gd, imagick","os":"windows-latest","ini":"date.timezone='UTC'"}
+          - {"project":"yii2-realworld","php":"7.0","ext":"dom, json, gd, imagick","os":"windows-latest","ini":"date.timezone='UTC'"}
+          - {"project":"MISP","php":"8.3","ext":"mysql, mbstring, xml, opcache, readline, redis, gd, apcu","os":"ubuntu-24.04","ini":"memory_limit=512M","coverage":"none"}
+          - {"project":"MISP","php":"8.5","ext":"mysql, mbstring, xml, opcache, readline, redis, gd, apcu","os":"ubuntu-26.04","ini":"memory_limit=512M","coverage":"none"}
+          - {"project":"ownCloud","php":"8.3","ext":"apcu, ctype, curl, exif, fileinfo, gd, iconv, imagick, intl, json, mbstring, memcached, pdo, posix, simplexml, xml, zip, smbclient, ldap, krb5","os":"ubuntu-24.04","ini":"memory_limit=2048M","fast":"true","libs":"libkrb5-dev"}
+          - {"project":"Thelia","php":"8.3","ext":"mbstring, xml, ctype, iconv, intl, pdo_sqlite, mysql, gd, zip","os":"ubuntu-24.04","ini":"post_max_size=20M","coverage":"none"}
+          - {"project":"Transifex","php":"8.1","ext":"mbstring, xml, ctype, iconv, intl, mysql, curl","os":"ubuntu-22.04","ini":"post_max_size=256M, short_open_tag=On","tools":"composer:v2"}
+          - {"project":"webERP","php":"8.3","ext":"bcmath, calendar, curl, ftp, gd, gettext, iconv, mbstring, mysqli, simplexml, sqlite3, xdebug, xml, zip, zlib","os":"ubuntu-24.04","ini":"auto_prepend_file=${{ github.workspace }}/tests/setup/config/php/auto_prepend.php"}
+    steps:
+      - name: Record initial PHP and runner state
+        shell: bash
+        run: |
+          php -v || true
+          if [ "$RUNNER_OS" = Linux ]; then
+            gcc -dumpfullversion
+            dpkg-query -W 'php*-cli' 'php*-fpm' 'libapache2-mod-php*' || true
+            ls /etc/apt/sources.list.d/
+          fi
+      - name: Setup PHP using release
+        if: matrix.rev == 'release'
+        id: release
+        continue-on-error: true
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: ${{ matrix.test.ext }}
+          tools: ${{ matrix.test.tools }}
+          ini-values: ${{ matrix.test.ini }}
+          coverage: ${{ matrix.test.coverage }}
+        env:
+          fail-fast: ${{ matrix.test.fast || 'false' }}
+          KRB5_LINUX_LIBS: ${{ matrix.test.libs }}
+      - name: Setup PHP using develop
+        if: matrix.rev == 'develop'
+        id: develop
+        continue-on-error: true
+        uses: shivammathur/setup-php@90cf1bc60f507bcaa49903f390f5f11308df2748
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: ${{ matrix.test.ext }}
+          tools: ${{ matrix.test.tools }}
+          ini-values: ${{ matrix.test.ini }}
+          coverage: ${{ matrix.test.coverage }}
+        env:
+          fail-fast: ${{ matrix.test.fast || 'false' }}
+          KRB5_LINUX_LIBS: ${{ matrix.test.libs }}
+      - name: Inspect PHP and the loaded versions
+        shell: bash
+        env:
+          OUTCOMES: ${{ steps.release.outcome }} ${{ steps.develop.outcome }}
+        run: |
+          echo "Outcomes $OUTCOMES"
+          php -v
+          # shellcheck disable=SC2016
+          php -r 'foreach (array("redis","mongodb","xdebug","swoole","protobuf","phalcon","imagick","krb5","smbclient","intl","apcu","pdo_mysql","gd") as $m) { if (extension_loaded($m)) {echo "Loaded $m ", phpversion($m), PHP_EOL;} }'
+          if [ "$RUNNER_OS" = Linux ]; then
+            ls /etc/apt/sources.list.d/
+            dpkg-query -W 'php*-cli' 'php*-fpm' 'libapache2-mod-php*' || true
+          fi
+      - name: Probe Linux service steps
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        env:
+          CASE: ${{ matrix.test.project }}
+          SERIES: ${{ matrix.test.php }}
+        run: |
+          case "$CASE" in
+            MISP|ownCloud)
+              sudo apt-get update -qq --allow-releaseinfo-change
+              if [ "$CASE" = MISP ] && ! apt-cache show "libapache2-mod-php$SERIES" >/dev/null 2>&1; then
+                sudo add-apt-repository -y ppa:ondrej/php
+              fi
+              sudo apt-get install -y -qq apache2 "libapache2-mod-php$SERIES"
+              sudo service apache2 restart
+              sudo apachectl -M | grep php
+              ;;
+            Thelia)
+              sudo apt-get update -q
+              sudo apt-get install -y -q apache2 php8.3-fpm brotli zstd
+              sudo phpenmod -v 8.3 -s fpm mbstring xml ctype iconv intl pdo_sqlite mysqlnd pdo_mysql mysqli gd zip opcache || true
+              for ext in intl pdo_mysql gd mbstring; do
+                php-fpm8.3 -m | grep -x "$ext"
+              done
+              sudo systemctl restart php8.3-fpm
+              ;;
+            Transifex)
+              sudo apt-get update -qq --allow-releaseinfo-change
+              sudo apt-get install -y -qq apache2 libapache2-mod-fcgid nodejs php8.1-fpm
+              sudo a2enmod rewrite actions fcgid alias proxy_fcgi setenvif
+              sudo a2enconf php8.1-fpm
+              sudo service php8.1-fpm restart
+              ;;
+            webERP)
+              sudo service php8.3-fpm restart
+              ;;
+            *) exit 0 ;;
+          esac
+          echo "Service probe completed on $CASE"
