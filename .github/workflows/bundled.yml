@@ -1,0 +1,64 @@
+name: Check bundled extensions with fail-fast
+on: push
+permissions:
+  contents: read
+jobs:
+  extensions:
+    name: ${{ matrix.os }} PHP ${{ matrix.test.php }} / ${{ matrix.test.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        test:
+          - {php: '8.4', label: mbstring-beta, extensions: mbstring-beta, check: mbstring}
+          - {php: '8.4', label: mbstring-stable, extensions: mbstring-stable, check: mbstring}
+          - {php: '8.4', label: json-pin, extensions: json-0.0.1, check: json}
+          - {php: '8.6', label: re-enable, extensions: 'none, mbstring-beta, json-0.0.1, curl-alpha, dom-stable', check: 'mbstring,json,curl,dom'}
+          - {php: '7.4', label: legacy, extensions: 'mbstring-beta, json-0.0.1, curl-stable', check: 'mbstring,json,curl'}
+          - {php: '8.4', label: pecl-pin, extensions: 'mbstring-beta, xdebug-3.4.3', check: 'mbstring,xdebug'}
+          - {php: '8.4', label: invalid-pin, extensions: 'mbstring-stable, xdebug-0.0.1'}
+          - {php: '8.4', label: shared-pin, extensions: 'none, mbstring-0.0.1, curl-0.0.1', check: 'mbstring,curl'}
+          - {php: '8.4', label: pecl-beta, extensions: 'mbstring-beta, xdebug-beta', check: 'mbstring,xdebug'}
+          - {php: '5.6', label: old-mbstring, extensions: 'mbstring-beta, curl-stable', check: 'mbstring,curl'}
+          - {php: '7.2', label: old-json, extensions: 'mbstring-beta, json-0.0.1', check: 'mbstring,json'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up PHP
+        id: php
+        uses: ./action
+        continue-on-error: ${{ matrix.test.label == 'invalid-pin' }}
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: ${{ matrix.test.extensions }}
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Inspect loaded extensions and fail-fast outcome
+        shell: bash
+        env:
+          RESULT: ${{ steps.php.outcome }}
+          SERIES: ${{ matrix.test.php }}
+          LABEL: ${{ matrix.test.label }}
+          MODULES: ${{ matrix.test.check }}
+        run: |
+          echo "Setup outcome $RESULT"
+          if [[ "$LABEL" = invalid-pin ]]; then
+            test "$RESULT" = failure
+            exit 0
+          fi
+          test "$RESULT" = success
+          # shellcheck disable=SC2016
+          php -r '
+            echo "PHP ", PHP_VERSION, PHP_EOL;
+            if (PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION !== getenv("SERIES")) exit(1);
+            foreach (explode(",", getenv("MODULES")) as $module) {
+              if (!extension_loaded($module)) throw new Exception("Missing " . $module);
+              echo "Verified ", $module, " ", phpversion($module), PHP_EOL;
+            }
+            if (getenv("LABEL") === "pecl-pin" && phpversion("xdebug") !== "3.4.3") exit(2);
+            if (extension_loaded("mbstring") && mb_strlen("é", "UTF-8") !== 1) exit(3);
+            if (json_decode("[42]")[0] !== 42) exit(4);'
