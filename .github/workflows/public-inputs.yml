@@ -1,0 +1,66 @@
+name: Compare public workflow inputs with 2.40.0
+on: push
+permissions:
+  contents: read
+jobs:
+  public:
+    name: "${{ matrix.revision }} ${{ matrix.case.project }} ${{ matrix.case.os }} PHP ${{ matrix.case.php }}"
+    runs-on: ${{ matrix.case.os }}
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [release, develop]
+        case:
+          - {"project":"vscode-php-debug","os":"ubuntu-22.04","php":"7.4","exts":"xdebug-2.9.8","tools":"","coverage":"","ini":"xdebug.remote_enable=1, xdebug.remote_autostart=1, xdebug.remote_port=9003, xdebug.remote_log=/tmp/xdebug.log","module":"xdebug","expected":"2.9.8"}
+          - {"project":"vscode-php-debug","os":"macos-26","php":"8.5","exts":"xdebug-3.5.3","tools":"","coverage":"","ini":"xdebug.mode=debug, xdebug.start_with_request=yes","module":"xdebug","expected":"3.5.3"}
+          - {"project":"vscode-php-debug","os":"windows-2022","php":"8.5","exts":"xdebug-3.5.3","tools":"","coverage":"","ini":"xdebug.mode=debug, xdebug.start_with_request=yes","module":"xdebug","expected":"3.5.3"}
+          - {"project":"Codeception","os":"ubuntu-latest","php":"8.4","exts":"curl, mbstring, openssl, pdo, pdo_sqlite, zip, xdebug-3.5.3","tools":"composer:v2","coverage":"xdebug","ini":"","module":"xdebug","expected":"3.5.3"}
+          - {"project":"Netframe","os":"ubuntu-latest","php":"8.1.1","exts":"xdebug-3.2.0, openssl, pdo, pdo_mysql, mbstring, tokenizer, xml, zip, bz2, imagick","tools":"","coverage":"","ini":"","module":"xdebug","expected":"3.2.0"}
+          - {"project":"TeamLeader","os":"ubuntu-latest","php":"8.3","exts":"xdebug-beta","tools":"","coverage":"","ini":"","module":"xdebug","expected":""}
+          - {"project":"Matryoshka","os":"ubuntu-latest","php":"8.0","exts":"memcached-3.2.0","tools":"","coverage":"none","ini":"","module":"memcached","expected":"3.2.0"}
+          - {"project":"uptaris","os":"ubuntu-latest","php":"8.3","exts":"","tools":"deployer:7.5.12","coverage":"none","ini":"","module":"deployer","expected":"7.5.12"}
+          - {"project":"sulu-action-blocks","os":"ubuntu-latest","php":"8.3","exts":"","tools":"composer, deployer:7.3.0","coverage":"","ini":"","module":"deployer","expected":"7.3.0"}
+          - {"project":"upreginadellafamiglia","os":"ubuntu-latest","php":"7.4","exts":"","tools":"deployer:v6.8.0","coverage":"none","ini":"","module":"deployer","expected":"6.8.0"}
+    steps:
+      - name: Install the memcached headers
+        if: matrix.case.module == 'memcached'
+        run: sudo apt-get update -qq && sudo apt-get install -y libmemcached-dev
+      - name: Setup PHP with release
+        if: matrix.revision == 'release'
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ matrix.case.php }}
+          extensions: ${{ matrix.case.exts }}
+          tools: ${{ matrix.case.tools }}
+          coverage: ${{ matrix.case.coverage }}
+          ini-values: ${{ matrix.case.ini }}
+        env:
+          fail-fast: ${{ (matrix.case.project == 'Netframe' || matrix.case.project == 'Matryoshka') && 'true' || 'false' }}
+      - name: Setup PHP with develop
+        if: matrix.revision == 'develop'
+        uses: shivammathur/setup-php@0b981a410504c917081cc3043172fc0dcb557725
+        with:
+          php-version: ${{ matrix.case.php }}
+          extensions: ${{ matrix.case.exts }}
+          tools: ${{ matrix.case.tools }}
+          coverage: ${{ matrix.case.coverage }}
+          ini-values: ${{ matrix.case.ini }}
+        env:
+          fail-fast: ${{ (matrix.case.project == 'Netframe' || matrix.case.project == 'Matryoshka') && 'true' || 'false' }}
+      - name: Report actual versions
+        shell: bash
+        env:
+          MODULE: ${{ matrix.case.module }}
+          EXPECTED: ${{ matrix.case.expected }}
+        run: |
+          php -v
+          if [[ "$MODULE" == deployer ]]; then
+            actual=$(dep --version)
+            echo "Verified $MODULE $actual"
+            [[ "$actual" == *"$EXPECTED"* ]]
+          else
+            actual=$(php -r 'echo phpversion(getenv("MODULE"));')
+            echo "Verified $MODULE $actual"
+            [[ -n "$actual" && ( -z "$EXPECTED" || "$actual" == "$EXPECTED" ) ]]
+          fi
