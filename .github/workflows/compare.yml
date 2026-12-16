@@ -1,0 +1,57 @@
+name: Compare public extension inputs on Linux
+on: push
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    name: ${{ matrix.ref }} / ${{ matrix.example.name }} / PHP ${{ matrix.example.php }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [2.40.0, develop]
+        example:
+          - {name: PHPDebugConsole, php: '7.0', extensions: 'iconv, intl, mysqli, oauth', coverage: xdebug, ini: 'error_reporting=-1, memory_limit=512M, post_max_size=256M, xdebug.mode="coverage,debug,develop"'}
+          - {name: incubator-session, php: '8.1', extensions: 'mbstring, intl, json, phalcon, redis, mongodb, xdebug', coverage: xdebug, tools: pecl}
+          - {name: incubator-session, php: '8.2', extensions: 'mbstring, intl, json, phalcon, redis, mongodb, xdebug', coverage: xdebug, tools: pecl}
+          - {name: incubator-session, php: '8.3', extensions: 'mbstring, intl, json, phalcon, redis, mongodb, xdebug', coverage: xdebug, tools: pecl}
+          - {name: incubator-session, php: '8.4', extensions: 'mbstring, intl, json, phalcon, redis, mongodb, xdebug', coverage: xdebug, tools: pecl}
+          - {name: bridge-swoole, php: '8.0', extensions: 'phalcon, swoole', tools: pecl}
+          - {name: RavenDB, php: '8.2', extensions: 'ds, json, fileinfo, zip', coverage: none, tools: 'composer:v2, phpunit:v9.6'}
+          - {name: RavenDB, php: '8.4', extensions: 'ds, json, fileinfo, zip', coverage: none, tools: 'composer:v2, phpunit:v9.6'}
+          - {name: Panther, php: '8.4', extensions: zip, tools: 'phpstan,flex'}
+          - {name: Cecil-skeleton, php: 'pre-installed', extensions: 'mbstring, fileinfo, gd, imagick, intl, gettext, :redis'}
+    steps:
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        if: matrix.ref == '2.40.0'
+        with: &inputs
+          php-version: ${{ matrix.example.php }}
+          extensions: ${{ matrix.example.extensions }}
+          coverage: ${{ matrix.example.coverage || '' }}
+          tools: ${{ matrix.example.tools || '' }}
+          ini-values: ${{ matrix.example.ini || '' }}
+      - uses: shivammathur/setup-php@8fe2c90fd3110599ddabde90e99d4ff1550cdf58
+        if: matrix.ref == 'develop'
+        with: *inputs
+      - name: Record actual PHP configuration
+        if: always()
+        env:
+          EXTENSIONS: ${{ matrix.example.extensions }}
+          EXAMPLE: ${{ matrix.example.name }}
+        run: |
+          php <<'PHP'
+          <?php
+            echo "PHP version ", PHP_VERSION, PHP_EOL;
+            foreach (array_map("trim", explode(",", getenv("EXTENSIONS"))) as $ext) {
+              $name = ltrim($ext, ":");
+              echo "Observed ", $ext, " ", extension_loaded($name) ? (phpversion($name) ?: "enabled") : "missing", PHP_EOL;
+            }
+            if (extension_loaded("ds")) {
+              foreach (["Map", "Set", "Vector", "Pair", "Stack", "Queue", "Deque", "PriorityQueue"] as $class) {
+                echo "Class ", $class, " ", class_exists("Ds\\" . $class) ? "yes" : "no", PHP_EOL;
+              }
+            }
+          PHP
+          if [ "$EXAMPLE" = Panther ]; then phpstan --version; fi
+          # shellcheck disable=SC2016 # dpkg-query expands these fields.
+          dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' 'php*-phalcon*' 'php*-oauth' 'php*-ds' 2>/dev/null || true
