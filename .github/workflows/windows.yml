@@ -1,0 +1,70 @@
+name: Windows PHP 8.7 extension binaries
+on: push
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+        phpts: [nts, ts]
+    env:
+      PHPTS: ${{ matrix.phpts }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Setup PHP and extensions
+        if: matrix.arch == 'x64'
+        uses: shivammathur/setup-php@8fe2c90fd3110599ddabde90e99d4ff1550cdf58
+        with:
+          php-version: '8.7'
+          extensions: xdebug, pcov, sqlsrv, pdo_sqlsrv
+          tools: composer
+        env:
+          fail-fast: true
+
+      - name: Install 32-bit PHP and extensions directly
+        if: matrix.arch == 'x86'
+        shell: pwsh
+        run: |
+          $suffix = if ($env:PHPTS -eq 'nts') { '-nts' } else { '' }
+          $zip = "php-8.7.0-dev$suffix-Win32-vs18-x86.zip"
+          $dir = "$env:RUNNER_TEMP\php-x86"
+          Invoke-WebRequest "https://github.com/shivammathur/php-builder-windows/releases/download/php8.7/$zip" -OutFile php.zip
+          Expand-Archive php.zip -DestinationPath $dir
+          "extension_dir=$dir\ext" | Set-Content "$dir\php.ini" -Encoding ascii
+          foreach ($ext in 'xdebug','pcov','sqlsrv','pdo_sqlsrv') {
+            $asset = "php8.7_$($env:PHPTS)_x86_$ext.dll"
+            Invoke-WebRequest "https://github.com/shivammathur/php-extensions-windows/releases/download/builds/$asset" -OutFile "$dir\ext\php_$ext.dll"
+            $kind = if ($ext -eq 'xdebug') { 'zend_extension' } else { 'extension' }
+            "$kind=php_$ext.dll" | Add-Content "$dir\php.ini" -Encoding ascii
+          }
+          $dir | Out-File -Append $env:GITHUB_PATH
+
+      - name: Check published DLLs and loaded extensions
+        shell: pwsh
+        run: |
+          $dir = Split-Path (Get-Command php.exe).Source
+          foreach ($ext in 'xdebug','pcov','sqlsrv','pdo_sqlsrv') {
+            $asset = "php8.7_$($env:PHPTS)_$($env:ARCH)_$ext.dll"
+            $hash = (Get-FileHash "$dir\ext\php_$ext.dll" -Algorithm SHA256).Hash
+            Write-Host "DLL $asset $hash"
+          }
+          php -v
+          php -r '
+            if (PHP_MAJOR_VERSION !== 8 || PHP_MINOR_VERSION !== 7 ||
+                (bool) PHP_ZTS !== (getenv("PHPTS") === "ts") ||
+                PHP_INT_SIZE !== (getenv("ARCH") === "x64" ? 8 : 4)) {
+                throw new Exception("Unexpected PHP build");
+            }
+            foreach (["pcov", "xdebug", "sqlsrv", "pdo_sqlsrv"] as $ext) {
+                if (!extension_loaded($ext)) { throw new Exception("Missing ".$ext); }
+                echo $ext, " ", phpversion($ext), PHP_EOL;
+            }
+            if (!function_exists("sqlsrv_connect") || !in_array("sqlsrv", PDO::getAvailableDrivers(), true)) {
+                throw new Exception("SQLSRV driver not registered");
+            }
+          '
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime validation failed' }
+          if ($env:ARCH -eq 'x64') { composer --version }
