@@ -1,0 +1,135 @@
+name: Check tool installation and extension pins
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+  update: 'false'
+jobs:
+  tools:
+    name: ${{ matrix.os }} / ${{ matrix.tools }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        tools: ['phpstan', 'phpstan:2.4.0, pie']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Start with a fresh Composer cache and force a fresh download
+        if: runner.os == 'Linux'
+        run: |
+          if [[ -e "$HOME/.composer/cache" ]]; then mv "$HOME/.composer/cache" "$RUNNER_TEMP/old-cache"; fi
+          for tool in pie phpstan; do
+            if [[ -f /usr/local/bin/$tool ]]; then sudo mv "/usr/local/bin/$tool" "$RUNNER_TEMP/$tool.old"; fi
+          done
+      - name: Setup PHP
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: ${{ matrix.tools }}
+      - name: Check tools and Turbo
+        shell: bash
+        run: |
+          phpstan --version
+          pie -V
+          php -r 'if (!extension_loaded("phpstan_turbo")) exit(1); echo "Turbo loaded", PHP_EOL;'
+      - name: Verify installed files and Composer cache access
+        if: runner.os == 'Linux'
+        run: |
+          for file in /usr/local/bin/{pie,phpstan}; do
+            stat -c '%U:%G %a %n' "$file"
+            test "$(stat -c '%U:%G %a' "$file")" = 'root:root 755'
+          done
+          cache="$HOME/.composer/cache"
+          mkdir -p "$cache/repo" "$cache/files"
+          touch "$cache/files/write-test"
+          test -z "$(find "$cache" ! -user "$(id -un)" -print -quit)"
+          echo 'Composer cache writable and user-owned'
+      - name: Verify PowerShell URL forwarding
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          . ./action/src/scripts/tools/add_tools.ps1
+          function Add-Tool($urls, $tool, $ver_param, $Checksum, [ref]$InstalledVersion) {
+            $parts = $urls -split ','
+            if ($parts.Count -ne 2 -or $parts[0] -ne 'https://one.example/tool' -or $parts[1] -ne 'https://two.example/tool') { throw "Bad URLs $parts" }
+            Write-Output "Forwarded both URLs"
+          }
+          Add-ToolWithPie https://one.example/tool,https://two.example/tool phpstan "-V" latest
+          Add-ToolWithPie 'https://one.example/tool,https://two.example/tool' phpstan "-V" latest
+  extensions:
+    name: ${{ matrix.os }} / PHP ${{ matrix.php }} / ${{ matrix.extensions }} / strict ${{ matrix.strict }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, php: '8.0', extensions: memcache-8.0, strict: 'true', result: success, module: memcache, version: '4.0.5.2'}
+          - {os: ubuntu-latest, php: '8.0', extensions: memcache-8.0, strict: 'false', result: success, module: memcache, version: '4.0.5.2'}
+          - {os: ubuntu-latest, php: '8.3', extensions: xdebug-0.0.1, strict: 'true', result: failure}
+          - {os: ubuntu-latest, php: '8.3', extensions: xdebug-0.0.1, strict: 'false', result: success, module: xdebug}
+          - {os: ubuntu-latest, php: '8.4', extensions: xdebug-0.0.1, strict: 'true', result: failure}
+          - {os: ubuntu-latest, php: '8.4', extensions: xdebug-3.4.3, strict: 'true', result: success, module: xdebug, version: '3.4.3'}
+          - {os: macos-latest, php: '8.4', extensions: xdebug-3.4.3, strict: 'true', result: success, module: xdebug, version: '3.4.3'}
+          - {os: macos-latest, php: '8.4', extensions: xdebug-0.0.1, strict: 'true', result: failure}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup PHP with a pinned extension
+        id: php
+        uses: ./action
+        continue-on-error: ${{ matrix.result == 'failure' }}
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          tools: none
+        env:
+          fail-fast: ${{ matrix.strict }}
+      - name: Inspect the loaded module and action outcome
+        env:
+          RESULT: ${{ steps.php.outcome }}
+          EXPECTED: ${{ matrix.result }}
+          MODULE: ${{ matrix.module }}
+          VERSION: ${{ matrix.version }}
+          SERIES: ${{ matrix.php }}
+        run: |
+          echo "Setup outcome $RESULT"
+          test "$RESULT" = "$EXPECTED"
+          php -r 'echo PHP_VERSION, PHP_EOL; if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("SERIES")) exit(1);'
+          if [[ "$RESULT" = failure ]]; then exit 0; fi
+          # shellcheck disable=SC2016
+          php -r '
+            $name = getenv("MODULE");
+            if (!extension_loaded($name)) exit(1);
+            echo "Loaded ", $name, " ", phpversion($name), PHP_EOL;
+            if (getenv("VERSION") && phpversion($name) !== getenv("VERSION")) exit(2);
+            if ($name === "memcache" && is_file(ini_get("extension_dir")."/memcache-8.0")) exit(3);'
+  retry:
+    name: APT retry / verbose ${{ matrix.verbose }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        verbose: ['true', 'false']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup PHP and generate runtime scripts
+        uses: ./action
+        with:
+          php-version: '8.4'
+          tools: none
+        env:
+          verbose: ${{ matrix.verbose }}
+      - name: Exercise successful and failed retries
+        env:
+          VERBOSE_MODE: ${{ matrix.verbose }}
+        run: bash retry.sh
