@@ -2,7 +2,7 @@ name: Runner workflow
 on:
   push:
 jobs:
-  v2:
+  develop:
     runs-on: ${{ matrix.os }}
     container: ubuntu:latest
     strategy:
@@ -13,14 +13,14 @@ jobs:
           
     steps:
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@develop
         with:
           php-version: ${{ matrix.php }}
       - run: |
           php -v
           php -m
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@develop
         with:
           php-version: ${{ matrix.php }}
       - run: |
