@@ -4,25 +4,19 @@ on:
 jobs:
   develop:
     runs-on: ${{ matrix.os }}
-    container: mirror.gcr.io/library/ubuntu:22.04
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        php: [8.0, 8.1, 8.2, 8.3, 8.4]
+        php: [8.5]
           
     steps:
       - name: Setup PHP
-        uses: shivammathur/setup-php@develop
+        uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-      - run: |
-          php -v
-          php -m
-      - name: Setup PHP
-        uses: shivammathur/setup-php@develop
-        with:
-          php-version: ${{ matrix.php }}
+        env:
+          verbose: true
       - run: |
           php -v
           php -m
