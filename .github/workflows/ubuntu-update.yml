@@ -1,0 +1,76 @@
+name: Ubuntu PHP update behavior
+on: push
+permissions:
+  contents: read
+jobs:
+  update:
+    name: ${{ matrix.os }} / ${{ matrix.php }} / ${{ matrix.mode || 'hosted' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, php: '8.5', expected: 'true'}
+          - {os: ubuntu-24.04, php: '8.3', expected: 'true'}
+          - {os: ubuntu-24.04-arm, php: pre-installed, expected: 'true'}
+          - {os: ubuntu-26.04, php: '8.5', expected: 'true'}
+          - {os: ubuntu-26.04-arm, php: pre-installed, expected: 'true'}
+          - {os: ubuntu-22.04, php: pre-installed, expected: 'false'}
+          - {os: ubuntu-22.04-arm, php: pre-installed, expected: 'false'}
+          - {os: ubuntu-24.04, php: pre-installed, mode: self-hosted, expected: 'false'}
+          - {os: ubuntu-26.04, php: pre-installed, mode: self-hosted, expected: 'false'}
+    env:
+      update: 'false'
+      runner: ${{ matrix.mode }}
+      EXPECTED: ${{ matrix.expected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: c91f2a269170e088f7ac26baf75b2ed61772ce8a
+          path: setup-php
+          persist-credentials: false
+      - name: Apply change and record original PHP
+        working-directory: setup-php
+        run: |
+          git apply ../ubuntu-update.patch
+          test "$(git hash-object src/scripts/unix.sh)" = 'a413c2d08786d979f3d626ac2aae2c646fd74bcc'
+          before=$(php -r 'echo PHP_VERSION;')
+          echo "BEFORE_PHP=$before" >> "$GITHUB_ENV"
+          . /etc/os-release
+          . src/scripts/unix.sh
+          read_env
+          echo "OS=$VERSION_ID arch=$RUNNER_ARCH runner=$runner image=$ImageOS before=$before update=$update"
+          test "$update" = "$EXPECTED"
+      - name: Setup PHP with update disabled
+        id: setup
+        uses: ./setup-php
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: none, ctype, curl, dom, gmp, json, libxml, mbstring, openssl, phar, tokenizer, xmlwriter, pcntl, posix
+          tools: none
+      - name: Verify PHP version and PHPUnit minimum
+        env:
+          REQUESTED: ${{ matrix.php }}
+          REPORTED: ${{ steps.setup.outputs.php-version }}
+        run: |
+          after=$(php -r 'echo PHP_VERSION;')
+          echo "PHP before=$BEFORE_PHP after=$after output=$REPORTED"
+          test "$REPORTED" = "${after%%-*}"
+          if [[ $EXPECTED == false ]]; then
+            test "$after" = "$BEFORE_PHP"
+          else
+            if [[ $REQUESTED == pre-installed ]]; then
+              REQUESTED=${BEFORE_PHP%.*}
+            fi
+            test "${after%.*}" = "$REQUESTED"
+            if [[ $REQUESTED == 8.5 ]]; then
+              dpkg --compare-versions "$after" ge 8.5.12
+            fi
+            if [[ ${BEFORE_PHP%.*} == "$REQUESTED" ]]; then
+              dpkg --compare-versions "$after" ge "$BEFORE_PHP"
+            fi
+          fi
