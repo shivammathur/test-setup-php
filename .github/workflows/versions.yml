@@ -1,0 +1,58 @@
+name: Check December PHP releases
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    name: ${{ matrix.os }} / PHP ${{ matrix.php }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        php: ['5.3', '5.4', '5.5', '5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+        include:
+          - {php: '5.3', expected: '5.3.29'}
+          - {php: '5.4', expected: '5.4.45'}
+          - {php: '5.5', expected: '5.5.38'}
+          - {php: '5.6', expected: '5.6.40'}
+          - {php: '7.0', expected: '7.0.33'}
+          - {php: '7.1', expected: '7.1.33'}
+          - {php: '7.2', expected: '7.2.34'}
+          - {php: '7.3', expected: '7.3.33'}
+          - {php: '7.4', expected: '7.4.33'}
+          - {php: '8.0', expected: '8.0.30'}
+          - {php: '8.1', expected: '8.1.34'}
+          - {php: '8.2', expected: '8.2.37'}
+          - {php: '8.3', expected: '8.3.38'}
+          - {php: '8.4', expected: '8.4.29'}
+          - {php: '8.5', expected: '8.5.14'}
+          - {php: '8.6', expected: '8.6.1'}
+    steps:
+      - name: Install PHP
+        uses: shivammathur/setup-php@v2
+        id: setup
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+          coverage: none
+      - name: Check the CLI version and record the build
+        shell: bash
+        env:
+          EXPECTED: ${{ matrix.expected }}
+          REPORTED: ${{ steps.setup.outputs.php-version }}
+        run: |
+          set -euo pipefail
+          php -v
+          actual=$(php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION, ".", PHP_RELEASE_VERSION;')
+          version=$(php -r 'echo PHP_VERSION;')
+          built=$(php -n -i | awk -F ' => ' '/^Build Date =>/ && !seen++ {print $2}' | tr -d '\r')
+          binary=$(command -v php)
+          if [[ "$RUNNER_OS" == Windows && -f "$binary.exe" ]]; then binary="$binary.exe"; fi
+          # PHP reads the binary path from its own argument list.
+          # shellcheck disable=SC2016
+          digest=$(php -r 'echo hash_file("sha256", $argv[1]);' "$binary")
+          echo "RESULT actual=$actual version=$version reported=$REPORTED sha256=$digest built=$built"
+          test "$actual" = "$EXPECTED"
+          test "${REPORTED%%-*}" = "$EXPECTED"
+          php -r 'if (PHP_SAPI !== "cli" || json_decode(json_encode(array(42))) !== array(42)) exit(1);'
