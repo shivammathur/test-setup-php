@@ -1,0 +1,64 @@
+name: Blackfire install diagnostics
+on: push
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            tools: blackfire
+          - os: ubuntu-24.04
+            tools: behat, blackfire, pie
+          - os: ubuntu-24.04
+            tools: behat, blackfire
+          - os: ubuntu-22.04
+            tools: blackfire
+    steps:
+      - name: Check runner packages before setup
+        run: |
+          dpkg --print-architecture
+          apt-get --version | head -1
+          sudo apt-get check
+          dpkg-query -W > "$RUNNER_TEMP/before.tsv"
+      - name: Install PHP 8.3 and Blackfire
+        uses: shivammathur/setup-php@c0f212637ddc1b756cff769922b518ca3a3410d6
+        env:
+          verbose: 'true'
+        with:
+          php-version: '8.3'
+          tools: ${{ matrix.tools }}
+      - name: Check the installed CLI and package
+        run: |
+          command -v blackfire
+          blackfire version
+          dpkg-query -W blackfire
+      - name: Inspect APT and compare the previous Blackfire package
+        if: always()
+        run: |
+          dpkg --audit
+          sudo apt-get check || true
+          apt-cache policy blackfire adduser
+          find /etc/apt/sources.list.d /var/lib/apt/lists -iname '*blackfire*' -ls
+          dpkg-query -W > "$RUNNER_TEMP/after.tsv"
+          diff -U0 "$RUNNER_TEMP/before.tsv" "$RUNNER_TEMP/after.tsv" | grep '^[+-][a-z]' || true
+          sudo apt-get -s install blackfire || true
+          sudo apt-get -s --fix-broken install || true
+          base=packages.blackfire.io/debian
+          for protocol in http https; do
+            for path in dists/any/InRelease pool/any/main/b/blackfire/blackfire_2026.12.1_amd64.deb; do
+              file="$RUNNER_TEMP/${path##*/}"
+              if curl -fsSL -w '%{url_effective} %{http_code} %{size_download} %{time_total}s\n' --connect-timeout 5 --max-time 30 "$protocol://$base/$path" -o "$file"; then
+                sha256sum "$file"
+              fi
+            done
+          done
+          cd "$RUNNER_TEMP"
+          if echo '6887cb6e4a877d6b2e249f653dae86955b1df78857e5448623072e3353cf05c3  blackfire_2026.12.1_amd64.deb' | sha256sum -c -; then
+            dpkg-deb -x blackfire_2026.12.1_amd64.deb previous
+            previous/usr/bin/blackfire version
+          fi
