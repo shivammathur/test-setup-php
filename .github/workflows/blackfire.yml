@@ -1,39 +1,32 @@
-name: Blackfire install diagnostics
+name: Blackfire signing key diagnostics
 on: push
 permissions:
   contents: read
 jobs:
   install:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
-        tools: [blackfire, 'behat, blackfire, pie']
-        package: [latest, '2026.12.1']
-        include:
-          - os: ubuntu-22.04
-            tools: blackfire
-            package: latest
+        sample: [1, 2, 3, 4, 5, 6, timeout-control]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check packages and record timing for the Blackfire key only
-        env:
-          PACKAGE: ${{ matrix.package }}
+      - name: Trace the first request for the Blackfire signing key
         run: |
-          sudo apt-get check
-          if [[ "$PACKAGE" != latest ]]; then
-            printf 'Package: blackfire\nPin: version 3:%s\nPin-Priority: 1001\n' "$PACKAGE" | sudo tee /etc/apt/preferences.d/blackfire
-          fi
           cat > "$RUNNER_TEMP/trace-key.sh" <<'BASH'
           sudo() {
             if [[ $1 == curl && ${!#} == https://packages.blackfire.io/gpg.key ]]; then
               local status=0
+              local -a extra=()
+              if [[ $SAMPLE == timeout-control ]]; then
+                echo 'Control only, forcing the first curl request to time out' >&2
+                extra+=(--connect-timeout 0.001)
+              fi
               echo "Starting Blackfire signing key download" >&2
-              command sudo "$@" --show-error --verbose --stderr "$RUNNER_TEMP/key.log" || status=$?
+              command sudo "$@" "${extra[@]}" --show-error --verbose --stderr "$RUNNER_TEMP/key.log" || status=$?
               echo "Signing key curl exit code $status" >&2
               return "$status"
             fi
@@ -44,43 +37,38 @@ jobs:
       - name: Install PHP 8.3 and Blackfire
         uses: shivammathur/setup-php@c0f212637ddc1b756cff769922b518ca3a3410d6
         env:
+          SAMPLE: ${{ matrix.sample }}
           verbose: 'true'
         with:
           php-version: '8.3'
-          tools: ${{ matrix.tools }}
-      - name: Inspect the result and compare HTTP and HTTPS
+          tools: blackfire
+      - name: Inspect the first key download and repeat it with timings
         if: always()
         run: |
-          if command -v blackfire; then
-            blackfire version
-          else
+          sudo grep -Ei '^([*] (Host|.*(connect|timed out|resolved|Trying|TLS|SSL|ALPN))|< (HTTP/|content-type|content-length|server:|x-cache:|via:)|curl:)' "$RUNNER_TEMP/key.log" || true
+          find /etc/apt/sources.list.d /var/lib/apt/lists -maxdepth 1 -iname '*blackfire*' -ls
+          apt-cache policy blackfire | sed -n '1,8p'
+          if ! blackfire version; then
             echo "::warning::Blackfire missing after setup-php"
           fi
-          if [[ -f "$RUNNER_TEMP/key.log" ]]; then
-            sudo grep -Ei '^([*] (Host|.*(connect|timed out|resolved|Trying|TLS|SSL|ALPN))|< (HTTP/|content-type|content-length|server:|x-cache:|via:)|curl:)' "$RUNNER_TEMP/key.log" || true
-          fi
-          find /etc/apt/sources.list.d /var/lib/apt/lists -maxdepth 1 -iname '*blackfire*' -ls
-          apt-cache policy blackfire adduser | sed -n '1,8p; /^adduser:/,$p'
-          sudo apt-get check
-          for path in gpg.key debian/dists/any/InRelease debian/pool/any/main/b/blackfire/blackfire_2026.12.1_amd64.deb; do
-            for protocol in http https; do
-              file="$RUNNER_TEMP/$protocol-${path##*/}"
-              if curl -sSL -w '%{url_effective} %{http_code} bytes=%{size_download} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} %{errormsg}\n' --connect-timeout 15 --max-time 30 "$protocol://packages.blackfire.io/$path" -o "$file"; then
-                sha256sum "$file"
-              fi
-            done
+          for attempt in 1 2; do
+            echo "Signing key check $attempt"
+            curl -sSL -w 'HTTP %{http_code} bytes=%{size_download} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} %{errormsg}\n' --connect-timeout 5 --max-time 15 https://packages.blackfire.io/gpg.key -o "$RUNNER_TEMP/key-$attempt" && sha256sum "$RUNNER_TEMP/key-$attempt" || true
           done
-      - name: Retry missing package using the same repository with a verified local key
+      - name: Verify a bounded retry of the same repository and install the CLI
         run: |
           if ! command -v blackfire; then
-            echo 'b3da83bb4b76ccc35f8fb5a5f6e760720aa0abafde3b240f9688142a61ebf811  blackfire.asc' | sha256sum -c -
             scripts="$RUNNER_WORKSPACE/../_actions/shivammathur/setup-php/c0f212637ddc1b756cff769922b518ca3a3410d6/src/scripts"
             . /etc/os-release
             . "$scripts/unix.sh"
             . "$scripts/tools/ppa.sh"
             export runner=github
-            if ! (set -x; add_list debian/blackfire http://packages.blackfire.io/debian "$PWD/blackfire.asc" any main); then
-              add_list debian/blackfire https://packages.blackfire.io/debian "$PWD/blackfire.asc" any main
+            curl_opts+=(--show-error)
+            echo "Retrying add_list once with the original key URL"
+            if ! add_list debian/blackfire http://packages.blackfire.io/debian https://packages.blackfire.io/gpg.key any main; then
+              echo "Retry failed, testing a local copy of the key"
+              echo 'b3da83bb4b76ccc35f8fb5a5f6e760720aa0abafde3b240f9688142a61ebf811  blackfire.asc' | sha256sum -c -
+              add_list debian/blackfire http://packages.blackfire.io/debian "$PWD/blackfire.asc" any main
             fi
             sudo apt-get install -y --no-install-recommends blackfire
           fi
