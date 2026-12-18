@@ -1,0 +1,99 @@
+name: Test setup-php Blackfire fallback
+on: push
+permissions:
+  contents: read
+jobs:
+  blackfire:
+    name: ${{ matrix.os }} / ${{ matrix.scenario }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            scenario: normal
+          - os: ubuntu-24.04
+            scenario: primary-down
+          - os: ubuntu-22.04
+            scenario: primary-down
+          - os: ubuntu-24.04-arm
+            scenario: primary-down
+          - os: ubuntu-24.04
+            scenario: both-down
+          - os: macos-latest
+            scenario: normal
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: c0f212637ddc1b756cff769922b518ca3a3410d6
+          path: action
+          persist-credentials: false
+      - name: Overlay the tested script on the pinned action
+        run: |
+          cp blackfire.sh action/src/scripts/tools/blackfire.sh
+          shasum -a 256 action/src/scripts/tools/blackfire.sh
+          git -C action diff --check
+          test "$(git -C action diff --name-only)" = src/scripts/tools/blackfire.sh
+          if [[ "$SCENARIO" != normal ]]; then
+            echo "127.0.0.1 packages.blackfire.io" | sudo tee -a /etc/hosts
+            if [[ "$SCENARIO" == both-down ]]; then
+              echo "127.0.0.1 packagecloud.io" | sudo tee -a /etc/hosts
+            fi
+            getent ahostsv4 packages.blackfire.io | grep -F 127.0.0.1
+          fi
+      - name: Install Blackfire using the action
+        if: matrix.scenario != 'both-down'
+        uses: ./action
+        env:
+          verbose: ${{ matrix.scenario == 'primary-down' && 'true' || 'false' }}
+          fail-fast: 'true'
+        with:
+          php-version: '8.3'
+          tools: behat, blackfire, pie
+      - name: Verify CLI, signed repository and installed package
+        if: matrix.scenario != 'both-down'
+        run: |
+          behat -V
+          pie -V
+          command -v blackfire
+          blackfire version
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            config=/etc/apt/sources.list.d/debian-ubuntu-blackfire-any.sources
+            grep -E '^(URIs:|Suites:|Signed-By:|Components:|Architectures:)' "$config"
+            grep -Fq 'BEGIN PGP PUBLIC KEY BLOCK' "$config"
+            if [[ "$SCENARIO" == primary-down ]]; then
+              grep -Fx 'URIs: https://packagecloud.io/blackfire-io/stable/any/' "$config"
+            fi
+            test "$(command -v blackfire)" = /usr/bin/blackfire
+            test -f /etc/blackfire/agent
+            version=$(dpkg-query -W -f='${Version}' blackfire)
+            blackfire version | grep -F "${version#*:}"
+            dpkg-query -W blackfire
+            dpkg --verify blackfire
+            sudo apt-get check
+          fi
+      - name: Verify fail-fast and cleanup when neither signing key is available
+        if: matrix.scenario == 'both-down'
+        env:
+          php-version: '8.3'
+          tools: blackfire
+          fail-fast: 'true'
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if node action/dist/index.js > "$RUNNER_TEMP/install.log" 2>&1; then
+            echo "Expected setup to fail when neither source is available"
+            exit 1
+          fi
+          grep -F 'Could not setup blackfire' "$RUNNER_TEMP/install.log"
+          if grep -F 'Added blackfire' "$RUNNER_TEMP/install.log" || command -v blackfire; then
+            exit 1
+          fi
+          test ! -f /etc/apt/setup-php-blackfire-mirrors.txt
+          test ! -f /etc/apt/sources.list.d/debian-ubuntu-blackfire-any.sources
