@@ -9,22 +9,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04]
+        tools: [blackfire, 'behat, blackfire, pie']
+        package: [latest, '2026.12.1']
         include:
-          - os: ubuntu-24.04
-            tools: blackfire
-          - os: ubuntu-24.04
-            tools: behat, blackfire, pie
-          - os: ubuntu-24.04
-            tools: behat, blackfire
           - os: ubuntu-22.04
             tools: blackfire
+            package: latest
     steps:
-      - name: Check runner packages before setup
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check packages and record timing for the Blackfire key only
+        env:
+          PACKAGE: ${{ matrix.package }}
         run: |
-          dpkg --print-architecture
-          apt-get --version | head -1
           sudo apt-get check
-          dpkg-query -W > "$RUNNER_TEMP/before.tsv"
+          if [[ "$PACKAGE" != latest ]]; then
+            printf 'Package: blackfire\nPin: version 3:%s\nPin-Priority: 1001\n' "$PACKAGE" | sudo tee /etc/apt/preferences.d/blackfire
+          fi
+          cat > "$RUNNER_TEMP/trace-key.sh" <<'BASH'
+          sudo() {
+            if [[ $1 == curl && ${!#} == https://packages.blackfire.io/gpg.key ]]; then
+              local status=0
+              echo "Starting Blackfire signing key download" >&2
+              command sudo "$@" --show-error --verbose --stderr "$RUNNER_TEMP/key.log" || status=$?
+              echo "Signing key curl exit code $status" >&2
+              return "$status"
+            fi
+            command sudo "$@"
+          }
+          BASH
+          echo "BASH_ENV=$RUNNER_TEMP/trace-key.sh" >> "$GITHUB_ENV"
       - name: Install PHP 8.3 and Blackfire
         uses: shivammathur/setup-php@c0f212637ddc1b756cff769922b518ca3a3410d6
         env:
@@ -32,33 +48,42 @@ jobs:
         with:
           php-version: '8.3'
           tools: ${{ matrix.tools }}
-      - name: Check the installed CLI and package
-        run: |
-          command -v blackfire
-          blackfire version
-          dpkg-query -W blackfire
-      - name: Inspect APT and compare the previous Blackfire package
+      - name: Inspect the result and compare HTTP and HTTPS
         if: always()
         run: |
-          dpkg --audit
-          sudo apt-get check || true
-          apt-cache policy blackfire adduser
-          find /etc/apt/sources.list.d /var/lib/apt/lists -iname '*blackfire*' -ls
-          dpkg-query -W > "$RUNNER_TEMP/after.tsv"
-          diff -U0 "$RUNNER_TEMP/before.tsv" "$RUNNER_TEMP/after.tsv" | grep '^[+-][a-z]' || true
-          sudo apt-get -s install blackfire || true
-          sudo apt-get -s --fix-broken install || true
-          base=packages.blackfire.io/debian
-          for protocol in http https; do
-            for path in dists/any/InRelease pool/any/main/b/blackfire/blackfire_2026.12.1_amd64.deb; do
-              file="$RUNNER_TEMP/${path##*/}"
-              if curl -fsSL -w '%{url_effective} %{http_code} %{size_download} %{time_total}s\n' --connect-timeout 5 --max-time 30 "$protocol://$base/$path" -o "$file"; then
+          if command -v blackfire; then
+            blackfire version
+          else
+            echo "::warning::Blackfire missing after setup-php"
+          fi
+          if [[ -f "$RUNNER_TEMP/key.log" ]]; then
+            sudo grep -Ei '^([*] (Host|.*(connect|timed out|resolved|Trying|TLS|SSL|ALPN))|< (HTTP/|content-type|content-length|server:|x-cache:|via:)|curl:)' "$RUNNER_TEMP/key.log" || true
+          fi
+          find /etc/apt/sources.list.d /var/lib/apt/lists -maxdepth 1 -iname '*blackfire*' -ls
+          apt-cache policy blackfire adduser | sed -n '1,8p; /^adduser:/,$p'
+          sudo apt-get check
+          for path in gpg.key debian/dists/any/InRelease debian/pool/any/main/b/blackfire/blackfire_2026.12.1_amd64.deb; do
+            for protocol in http https; do
+              file="$RUNNER_TEMP/$protocol-${path##*/}"
+              if curl -sSL -w '%{url_effective} %{http_code} bytes=%{size_download} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} %{errormsg}\n' --connect-timeout 15 --max-time 30 "$protocol://packages.blackfire.io/$path" -o "$file"; then
                 sha256sum "$file"
               fi
             done
           done
-          cd "$RUNNER_TEMP"
-          if echo '6887cb6e4a877d6b2e249f653dae86955b1df78857e5448623072e3353cf05c3  blackfire_2026.12.1_amd64.deb' | sha256sum -c -; then
-            dpkg-deb -x blackfire_2026.12.1_amd64.deb previous
-            previous/usr/bin/blackfire version
+      - name: Retry missing package using the same repository with a verified local key
+        run: |
+          if ! command -v blackfire; then
+            echo 'b3da83bb4b76ccc35f8fb5a5f6e760720aa0abafde3b240f9688142a61ebf811  blackfire.asc' | sha256sum -c -
+            scripts="$RUNNER_WORKSPACE/../_actions/shivammathur/setup-php/c0f212637ddc1b756cff769922b518ca3a3410d6/src/scripts"
+            . /etc/os-release
+            . "$scripts/unix.sh"
+            . "$scripts/tools/ppa.sh"
+            export runner=github
+            if ! (set -x; add_list debian/blackfire http://packages.blackfire.io/debian "$PWD/blackfire.asc" any main); then
+              add_list debian/blackfire https://packages.blackfire.io/debian "$PWD/blackfire.asc" any main
+            fi
+            sudo apt-get install -y --no-install-recommends blackfire
           fi
+          command -v blackfire
+          blackfire version
+          dpkg-query -W blackfire
