@@ -1,0 +1,71 @@
+name: Measure PHP Ubuntu installation on fresh runners
+on:
+  push:
+    branches: [test/php-ubuntu-install-timings-20261219]
+permissions:
+  contents: read
+jobs:
+  install:
+    name: ${{ matrix.variant }} ${{ matrix.os }} PHP ${{ matrix.php }} ${{ matrix.build }} ${{ matrix.ts }} (${{ matrix.trial }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [4, 5, 6, 7, 8, 9, 10]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
+        variant: [published, candidate]
+        php: ['8.4']
+        build: [release]
+        ts: [nts]
+    env:
+      PHP_VERSION: ${{ matrix.php }}
+      BUILD: ${{ matrix.build }}
+      THREADS: ${{ matrix.ts }}
+      VARIANT: ${{ matrix.variant }}
+      TRIAL: ${{ matrix.trial }}
+      IMAGE: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: c91f2a269170e088f7ac26baf75b2ed61772ce8a
+          path: setup-php
+          persist-credentials: false
+      - name: Route only the php-ubuntu installer to the timed copy
+        run: python3 prepare.py
+      - name: Install PHP through setup-php v2
+        uses: ./setup-php
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+          coverage: none
+        env:
+          update: 'true'
+          phpts: ${{ matrix.ts }}
+          debug: ${{ matrix.build == 'debug' }}
+          fail-fast: 'true'
+      - name: Validate CLI, CGI, dev tools, FPM and socket
+        if: always()
+        run: bash validate.sh runtime
+      - name: Inspect archive and check release digest
+        if: always()
+        run: bash validate.sh archive
+      - name: Validate installed packages and downstream apt
+        if: always()
+        run: bash validate.sh packages
+      - name: Compare both installers on the same runner and archive
+        if: always()
+        run: bash validate.sh paired
+      - name: Report timings
+        if: always()
+        run: python3 report.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.variant }}-${{ matrix.os }}-${{ matrix.php }}-${{ matrix.trial }}
+          path: reports/
+          retention-days: 10
