@@ -1,0 +1,188 @@
+name: Check php-builder releases through setup-php
+on: [push]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: PHP ${{ matrix.php }} on ${{ matrix.target.name }}
+    runs-on: ${{ matrix.target.os }}
+    container: ${{ matrix.target.image }}
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7']
+        target:
+          - {name: ubuntu-22.04, os: ubuntu-22.04, image: ''}
+          - {name: ubuntu-22.04-arm, os: ubuntu-22.04-arm, image: ''}
+          - {name: ubuntu-24.04, os: ubuntu-24.04, image: ''}
+          - {name: ubuntu-24.04-arm, os: ubuntu-24.04-arm, image: ''}
+          - {name: ubuntu-26.04, os: ubuntu-26.04, image: ''}
+          - {name: ubuntu-26.04-arm, os: ubuntu-26.04-arm, image: ''}
+          - {name: debian-12, os: ubuntu-24.04, image: 'debian:12'}
+          - {name: debian-13, os: ubuntu-24.04, image: 'debian:13'}
+    env:
+      PHP_VERSION: ${{ matrix.php }}
+      PHP_BUILDER_TIMINGS: /tmp/php-builder.tsv
+      use_builds_cache: 'false'
+      update: 'true'
+      fail_fast: 'true'
+      runner: ${{ matrix.target.image && 'self-hosted' || 'github' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: 66b6f05294a4bdbdbb04116c1463dc847c6cd6aa
+          path: setup-php
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/php-builder
+          ref: 7a20ca205cdab83c930b412fae5406da9feb2630
+          path: builder
+          persist-credentials: false
+      - name: Select the pinned php-builder installer
+        id: prepare
+        run: bash prepare.sh
+      - name: Start nts-release
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          rm -f /tmp/php-builder.tsv /tmp/install.log
+          date +%s%3N >/tmp/start
+      - name: Install nts-release
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        uses: ./setup-php
+        env:
+          phpts: nts
+          debug: 'false'
+          asan: 'false'
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Verify nts-release
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: bash check.sh
+        env:
+          MODE: nts-release
+      - name: Start zts-release
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          rm -f /tmp/php-builder.tsv /tmp/install.log
+          date +%s%3N >/tmp/start
+      - name: Install zts-release
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        uses: ./setup-php
+        env:
+          phpts: zts
+          debug: 'false'
+          asan: 'false'
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Verify zts-release
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: bash check.sh
+        env:
+          MODE: zts-release
+      - name: Start nts-debug
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          rm -f /tmp/php-builder.tsv /tmp/install.log
+          date +%s%3N >/tmp/start
+      - name: Install nts-debug
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        uses: ./setup-php
+        env:
+          phpts: nts
+          debug: 'true'
+          asan: 'false'
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Verify nts-debug
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: bash check.sh
+        env:
+          MODE: nts-debug
+      - name: Start zts-debug
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          rm -f /tmp/php-builder.tsv /tmp/install.log
+          date +%s%3N >/tmp/start
+      - name: Install zts-debug
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        uses: ./setup-php
+        env:
+          phpts: zts
+          debug: 'true'
+          asan: 'false'
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Verify zts-debug
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: bash check.sh
+        env:
+          MODE: zts-debug
+      - name: Start nts-asan
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && startsWith(matrix.php, '8.') }}
+        run: |
+          rm -f /tmp/php-builder.tsv /tmp/install.log
+          date +%s%3N >/tmp/start
+      - name: Install nts-asan
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && startsWith(matrix.php, '8.') }}
+        uses: ./setup-php
+        env:
+          phpts: nts
+          debug: 'false'
+          asan: 'true'
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Verify nts-asan
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && startsWith(matrix.php, '8.') }}
+        run: bash check.sh
+        env:
+          MODE: nts-asan
+      - name: Start zts-asan
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && startsWith(matrix.php, '8.') }}
+        run: |
+          rm -f /tmp/php-builder.tsv /tmp/install.log
+          date +%s%3N >/tmp/start
+      - name: Install zts-asan
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && startsWith(matrix.php, '8.') }}
+        uses: ./setup-php
+        env:
+          phpts: zts
+          debug: 'false'
+          asan: 'true'
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+      - name: Verify zts-asan
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && startsWith(matrix.php, '8.') }}
+        run: bash check.sh
+        env:
+          MODE: zts-asan
+      - name: Check explicit JIT settings on a published ARM64 sanitizer build
+        if: matrix.php == '8.3' && matrix.target.name == 'ubuntu-24.04-arm'
+        uses: ./setup-php
+        env:
+          phpts: nts
+          asan: 'true'
+        with:
+          php-version: ${{ matrix.php }}
+          ini-values: opcache.jit=disable, opcache.jit_buffer_size=32M
+          tools: none
+      - name: Verify explicit ini-values
+        if: matrix.php == '8.3' && matrix.target.name == 'ubuntu-24.04-arm'
+        run: |
+          test ! -e /etc/php/8.3/cli/conf.d/99-php-builder-asan.ini
+          php -r 'if (ini_get("opcache.jit") !== "disable" || ini_get("opcache.jit_buffer_size") !== "32M") exit(1);'
+          php-cgi -v
