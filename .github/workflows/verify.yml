@@ -1,0 +1,131 @@
+name: Verify setup-php runtime fixes
+on: push
+permissions:
+  contents: read
+env:
+  fail-fast: 'true'
+  update: 'false'
+jobs:
+  setup:
+    name: Pins, pre-installed PHP, paths and extensions on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - name: Check out the exact action in a path with spaces and platform names
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: a0d092c959b1d33259af889c8ab3b9ce7b2162d4
+          path: 'linux darwin win32 runner'
+          persist-credentials: false
+      - name: Put a stale fallback in the old PHPUnit cache
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+          const windows=process.platform==='win32';
+          const cache=windows?process.env.TEMP:path.join(process.env.RUNNER_TOOL_CACHE,'setup-php','tools');
+          fs.mkdirSync(cache,{recursive:true});
+          const key=crypto.createHash('sha256').update('https://phar.phpunit.de/phpunit-11.5.10.phar').digest('hex').slice(0,16);
+          fs.writeFileSync(path.join(cache,'phpunit-'+(windows?key.toUpperCase():key)),'stale fallback');
+          JS
+      - name: Install PHP and a pinned PHPUnit with a Composer override
+        uses: './linux darwin win32 runner'
+        id: initial
+        with:
+          php-version: '8.4'
+          tools: phpunit:11.5.10
+        env:
+          COMPOSER_PROCESS_TIMEOUT: '300'
+      - name: Check the PHP and PHPUnit binaries and bundled config
+        shell: bash
+        env:
+          VERSION: ${{ steps.initial.outputs.php-version }}
+        run: |
+          php -v
+          php -r 'if (PHP_VERSION !== getenv("VERSION") || PHP_MAJOR_VERSION != 8 || PHP_MINOR_VERSION != 4) exit(1);'
+          phpunit --version | grep -F 'PHPUnit 11.5.10 '
+          test "$COMPOSER_PROCESS_TIMEOUT" = 300
+          git -C 'linux darwin win32 runner' diff --exit-code -- src/configs/composer.env
+          echo 'COMPOSER_PROCESS_TIMEOUT=' >> "$GITHUB_ENV"
+      - name: Select a compatible PHPUnit for pre-installed PHP
+        uses: './linux darwin win32 runner'
+        id: pre
+        with:
+          php-version: pre-installed
+          tools: phpunit
+      - name: Check compatibility and the restored Composer default
+        shell: bash
+        env:
+          VERSION: ${{ steps.pre.outputs.php-version }}
+        run: |
+          php -r 'if (PHP_VERSION !== getenv("VERSION") || PHP_MAJOR_VERSION != 8 || PHP_MINOR_VERSION != 4) exit(1);'
+          phpunit --version | grep -E '^PHPUnit [0-9]+\.'
+          test "$COMPOSER_PROCESS_TIMEOUT" = 0
+          git -C 'linux darwin win32 runner' diff --exit-code -- src/configs/composer.env
+      - name: Confirm the platform script gets the pre alias
+        shell: bash
+        run: |
+          head -1 'linux darwin win32 runner/src/scripts/'run.* | grep -F "'pre' production"
+      - name: Disable shared extensions before enabling the requested ones
+        uses: './linux darwin win32 runner'
+        with:
+          php-version: pre
+          extensions: 'gd,   none, mbstring'
+          tools: none
+      - name: Check enabled modules and ordering in the generated script
+        shell: bash
+        run: |
+          php -m
+          php -r 'if (!extension_loaded("gd") || !extension_loaded("mbstring")) exit(1);'
+          node <<'JS'
+          const fs=require('node:fs'), assert=require('node:assert/strict');
+          const file='linux darwin win32 runner/src/scripts/run.'+(process.platform==='win32'?'ps1':'sh');
+          const s=fs.readFileSync(file,'utf8');
+          assert.equal(s.match(/disable[-_]all_?shared/gi)?.length,1);
+          assert(s.search(/disable[-_]all_?shared/i)<s.search(/extension gd/i));
+          JS
+      - name: Check that the Linux script rejects pre-installed PHP with ASan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd 'linux darwin win32 runner'
+          result=0
+          env 'INPUT_PHP-VERSION=pre-installed' INPUT_TOOLS=none asan=true node dist/index.js > asan.log 2>&1 || result=$?
+          grep -F 'Pre-installed PHP version is not ASan' asan.log
+          test "$result" = 1
+  fallback:
+    name: Verify the manifest mirrors and offline fallback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: a0d092c959b1d33259af889c8ab3b9ce7b2162d4
+          persist-credentials: false
+      - name: Exercise the built entry point with controlled manifest responses
+        env:
+          INPUT_PHP-VERSION: latest
+          INPUT_TOOLS: none
+        run: |
+          cat > src/scripts/linux.sh <<'SH'
+          echo "selected $1"
+          step_log(){ :; }
+          add_log(){ :; }
+          SH
+          cat > fixture.mjs <<'JS'
+          globalThis.fetch=async(url)=>{
+            if(url.includes('raw.githubusercontent.com')) return new Response('<html>invalid</html>');
+            return process.env.OFFLINE ? new Response(null,{status:503}) : Response.json({latest:'8.5'});
+          };
+          JS
+          node --import ./fixture.mjs dist/index.js | tee mirror.log
+          grep -Fx 'selected 8.5' mirror.log
+          OFFLINE=1 node --import ./fixture.mjs dist/index.js | tee offline.log
+          grep -F '::warning::Using bundled PHP version manifest' offline.log
+          grep -Fx 'selected 8.6' offline.log
