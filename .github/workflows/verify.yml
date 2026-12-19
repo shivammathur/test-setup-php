@@ -1,0 +1,178 @@
+name: Verify direct Ubuntu installs, mirrors and local archives
+on:
+  push:
+    branches: [test/php-ubuntu-direct-installer-20261219]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.php }} ${{ matrix.build }} ${{ matrix.ts }} ${{ matrix.variant }} ${{ matrix.trial }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
+        php: ['8.4']
+        build: [release, debug]
+        ts: [nts]
+        trial: [1, 2, 3]
+        variant: [published, staging, candidate]
+        include:
+          - {os: ubuntu-22.04, php: '5.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '7.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '7.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '7.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '7.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '7.4', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '8.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '8.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '8.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '8.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '8.5', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '8.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '8.7', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04, php: '8.5', build: debug, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-22.04, php: '8.7', build: release, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-22.04, php: '7.4', build: debug, ts: nts, variant: candidate, trial: extra}
+          - {os: ubuntu-22.04-arm, php: '5.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '7.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '7.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '7.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '7.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '7.4', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '8.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '8.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '8.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '8.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '8.5', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '8.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '8.7', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-22.04-arm, php: '8.5', build: debug, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-22.04-arm, php: '8.7', build: release, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-22.04-arm, php: '7.4', build: debug, ts: nts, variant: candidate, trial: extra}
+          - {os: ubuntu-24.04, php: '5.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '7.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '7.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '7.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '7.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '7.4', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '8.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '8.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '8.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '8.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '8.5', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '8.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '8.7', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04, php: '8.5', build: debug, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-24.04, php: '8.7', build: release, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-24.04, php: '7.4', build: debug, ts: nts, variant: candidate, trial: extra}
+          - {os: ubuntu-24.04-arm, php: '5.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '7.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '7.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '7.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '7.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '7.4', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '8.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '8.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '8.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '8.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '8.5', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '8.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '8.7', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-24.04-arm, php: '8.5', build: debug, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-24.04-arm, php: '8.7', build: release, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-24.04-arm, php: '7.4', build: debug, ts: nts, variant: candidate, trial: extra}
+          - {os: ubuntu-26.04, php: '5.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '7.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '7.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '7.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '7.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '7.4', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '8.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '8.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '8.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '8.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '8.5', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '8.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '8.7', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04, php: '8.5', build: debug, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-26.04, php: '8.7', build: release, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-26.04, php: '7.4', build: debug, ts: nts, variant: candidate, trial: extra}
+          - {os: ubuntu-26.04-arm, php: '5.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '7.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '7.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '7.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '7.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '7.4', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '8.0', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '8.1', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '8.2', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '8.3', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '8.5', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '8.6', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '8.7', build: release, ts: nts, variant: candidate, trial: compat}
+          - {os: ubuntu-26.04-arm, php: '8.5', build: debug, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-26.04-arm, php: '8.7', build: release, ts: zts, variant: candidate, trial: extra}
+          - {os: ubuntu-26.04-arm, php: '7.4', build: debug, ts: nts, variant: candidate, trial: extra}
+    env:
+      PHP_VERSION: ${{ matrix.php }}
+      BUILD: ${{ matrix.build }}
+      THREADS: ${{ matrix.ts }}
+      IMAGE: ${{ matrix.os }}
+      VARIANT: ${{ matrix.variant }}
+      TRIAL: ${{ matrix.trial }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: c91f2a269170e088f7ac26baf75b2ed61772ce8a
+          path: setup-php
+          persist-credentials: false
+      - name: Verify the installer digest and time setup-php
+        run: python3 prepare.py
+      - name: Run the selected installer through setup-php v2
+        uses: ./setup-php
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: none
+        env:
+          debug: ${{ matrix.build == 'debug' }}
+          update: 'true'
+          phpts: ${{ matrix.ts }}
+          fail-fast: 'true'
+      - name: Validate the installed PHP binaries and FPM socket
+        run: bash validate.sh runtime
+      - name: Check the release SHA-256, archive contents and merged package database
+        run: bash validate.sh archive
+      - name: Validate dependencies and simulate downstream package installation
+        run: bash validate.sh packages
+      - name: Force each live fallback and compare with the GitHub archive
+        if: matrix.variant == 'candidate' && matrix.php == '8.4' && matrix.build == 'release'
+        run: bash fallback.sh
+      - name: Prove fallback order and fail closed when all sources fail
+        if: always() && matrix.variant == 'candidate' && matrix.trial == 1 && matrix.build == 'release'
+        run: bash failures.sh >reports/failures.log 2>&1 || { cat reports/failures.log; exit 1; }
+      - name: Check cache workflow mode and restart a stale FPM service
+        if: matrix.variant == 'candidate' && (matrix.trial == 1 || matrix.trial == 'extra' || matrix.php == '5.6')
+        run: bash validate.sh repeat
+      - name: Build and load a PHP extension and exercise optional extensions
+        if: matrix.variant == 'candidate' && (matrix.trial == 1 || matrix.trial == 'extra' || matrix.php == '5.6')
+        run: |
+          bash validate.sh build_extension
+          bash test-optional-extensions.sh >reports/extensions.log 2>&1
+      - name: Repair an actual unsatisfiable package on a disposable runner
+        if: matrix.trial == 1 && matrix.variant == 'candidate' && matrix.os == 'ubuntu-24.04' && matrix.build == 'release'
+        run: bash repair.sh
+      - name: Inspect timing and retry counts
+        run: python3 report.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ${{ matrix.os }}-${{ matrix.php }}-${{ matrix.build }}-${{ matrix.ts }}-${{ matrix.variant }}-${{ matrix.trial }}
+          path: reports/
+          retention-days: 7
