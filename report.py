@@ -7,6 +7,7 @@ for path in Path('reports').glob('*.seconds'):
     raw=path.with_suffix('.log').read_text()
     commands=[(float(t),cmd) for t,cmd in re.findall(r'^\++(\d+\.\d+) [^ ]+: (.+)$',raw,re.M)]
     info={'total':float(path.read_text())}
+    if commands: commands.append((commands[0][0]+info['total'],'exit'))
     for tag,pattern in [('curl','sudo curl'), ('extract','sudo tar -I'), ('merge','sudo LC_ALL'), ('apt','sudo apt-get check'), ('reload','sudo systemctl daemon-reload'), ('start','sudo systemctl start'), ('restart','sudo systemctl restart')]:
         info[tag]=round(sum(b-a for (a,c),(b,_) in zip(commands,commands[1:]) if c.startswith(pattern)),4)
     info['repair']='sudo apt --fix-broken' in raw

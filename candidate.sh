@@ -4,7 +4,8 @@ get() {
   local file_path=$1 link status_code
   shift
   for link in "$@"; do
-    if status_code=$(sudo curl -sSL --connect-timeout 10 -w "%{http_code}" -o "$file_path" "$link") && [ "$status_code" = "200" ]; then
+    if status_code=$(sudo curl -sSL --connect-timeout 10 -w "%{http_code}" -o "$file_path" "$link") &&
+      [[ "$status_code" = 200 && -s "$file_path" ]]; then
       return 0
     fi
   done
@@ -14,7 +15,9 @@ get() {
 
 install() {
   local archive="${PHP_UBUNTU_ARCHIVE_DIR:-/tmp}/$tar_file"
-  if [ -z "${PHP_UBUNTU_ARCHIVE_DIR:-}" ]; then
+  if [ -n "${PHP_UBUNTU_ARCHIVE_DIR:-}" ]; then
+    [ -s "$archive" ] || { echo "Missing PHP archive: $archive" >&2; return 1; }
+  else
     get "$archive" \
       "https://github.com/shivammathur/php-ubuntu/releases/download/builds/$tar_file" \
       "https://artifacts.php-ubuntu.setup-php.com/$tar_file" \
@@ -24,7 +27,8 @@ install() {
 
   # Keep the runner's live database intact until the status merge succeeds.
   sudo rm -rf /var/lib/apt/lists/*ondrej* || return 1
-  sudo tar -I zstd -xf "$archive" -C / --exclude=var/lib/dpkg/status --exclude=var/lib/dpkg/status-orig || return 1
+  sudo tar -I zstd -xf "$archive" -C / \
+    --exclude=var/lib/dpkg/status --exclude=var/lib/dpkg/status-orig || return 1
   sudo cp /var/lib/dpkg/status /var/lib/dpkg/status-orig || return 1
   sudo LC_ALL=C.UTF-8 python3 /usr/sbin/merge_status || return 1
   sudo rm -f /usr/sbin/merge_status || return 1
@@ -32,13 +36,15 @@ install() {
 }
 
 fix_service() {
-  local unit="php$version-fpm" state
-  # Loading a new unit on demand usually avoids a system-wide reload.
-  if ! state=$(systemctl show -p LoadState -p NeedDaemonReload "$unit" 2>/dev/null) ||
-    [[ "$state" != *LoadState=loaded* || "$state" != *NeedDaemonReload=no* ]]; then
-    sudo systemctl daemon-reload 2>/dev/null || true
+  local unit="php$version-fpm.service" loaded
+  # systemd reads new units from disk on first start. Cached units may have
+  # stale settings even when older systemd versions report no reload needed.
+  if loaded=$(systemctl list-units --all --no-legend "$unit" 2>/dev/null) &&
+    [ -z "$loaded" ] && sudo systemctl start "$unit" 2>/dev/null; then
+    return 0
   fi
-  # Reinstalling the archive replaces even an active FPM socket with a placeholder.
+  # Reinstalling replaces a running FPM socket with the archive's placeholder.
+  sudo systemctl daemon-reload 2>/dev/null || true
   sudo systemctl restart "$unit" 2>/dev/null || true
 }
 

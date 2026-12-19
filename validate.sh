@@ -56,7 +56,7 @@ archive() {
   grep -E '(^|/)var/lib/dpkg/status-diff$' reports/files.txt
   grep -F "/usr/bin/php$PHP_VERSION" reports/files.txt
   if [[ "$BUILD" = debug ]]; then
-    grep -E '(^|/)usr/lib/debug/.+\.debug$' reports/files.txt | head -n 3 || grep -E '(^|/)usr/lib/debug/' reports/files.txt > /dev/null
+    grep -m3 -E '(^|/)usr/lib/debug/.+\.debug$' reports/files.txt
   fi
 }
 

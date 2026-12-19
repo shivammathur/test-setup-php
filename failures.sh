@@ -36,9 +36,9 @@ sudo() {
   esac
 }
 tar_file=test.tar.zst
-get "$fixture/download" "$base/http-error" "$base/truncated" "$base/late-error" "$base/ok"
+get "$fixture/download" "$base/http-error" "$base/empty" "$base/truncated" "$base/late-error" "$base/ok"
 cmp "$fixture/download" "$fixture/$tar_file"
-diff -u <(printf '/http-error\n/truncated\n/late-error\n/ok\n') "$fixture/http"
+diff -u <(printf '/http-error\n/empty\n/truncated\n/late-error\n/ok\n') "$fixture/http"
 if get "$fixture/download" "$base/http-error" "$base/late-error"; then exit 1; fi
 export PHP_UBUNTU_ARCHIVE_DIR="$fixture"
 if install; then exit 1; fi
@@ -52,3 +52,16 @@ if install; then exit 1; fi
 test ! -e "$fixture/merge"
 grep -Fx original "$fixture/root/var/lib/dpkg/status"
 echo 'HTTP failures, truncated transfers, extraction and merge failures verified.'
+rm "$fixture/$tar_file"
+if install; then exit 1; fi
+export version=8.4
+systemctl() {
+  test "$1" = list-units
+}
+sudo() {
+  echo "$*" >> "$fixture/service.log"
+  [[ "$2" != start ]]
+}
+fix_service
+diff -u <(printf 'systemctl start php8.4-fpm.service\nsystemctl daemon-reload\nsystemctl restart php8.4-fpm.service\n') "$fixture/service.log"
+echo 'Missing local archive and recovery from initial service start failure verified.'

@@ -9,6 +9,11 @@ const server = http.createServer((req, res) => {
     res.end('unavailable');
     return;
   }
+  if (req.url === '/empty') {
+    res.writeHead(200, {'Content-Length': 0});
+    res.end();
+    return;
+  }
   res.writeHead(200, {'Content-Length': archive.length + (req.url === '/late-error' ? 100 : 0), 'Connection': 'close'});
   if (req.url === '/truncated') {
     res.end(archive.subarray(0, Math.floor(archive.length / 2)));
