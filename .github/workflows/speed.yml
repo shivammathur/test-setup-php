@@ -1,0 +1,56 @@
+name: Measure zstd, tar and dpkg status merge
+on:
+  push:
+    branches: [test/php-ubuntu-zstd-python-20261219]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.series }} ${{ matrix.build }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
+        series: ['8.4']
+        build: [release]
+        include:
+          - {os: ubuntu-24.04, series: '8.5', build: debug}
+          - {os: ubuntu-24.04-arm, series: '8.5', build: debug}
+          - {os: ubuntu-22.04, series: '7.4', build: debug}
+          - {os: ubuntu-22.04-arm, series: '7.4', build: debug}
+    env:
+      OS: ${{ matrix.os }}
+      SERIES: ${{ matrix.series }}
+      BUILD: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the release
+        run: |
+          mkdir reports
+          zstd --version
+          type -a zstd pzstd || true
+          dpkg -L zstd | grep -F bin || true
+          nproc
+          pkg=nts
+          [[ "$BUILD" = release ]] || pkg=nts-dbgsym
+          [[ "$SERIES" != 8.5 ]] || pkg=zts-dbgsym
+          suffix=
+          [[ "$(uname -m)" != aarch64 ]] || suffix=_arm64
+          file="php_$SERIES-$pkg+ubuntu${OS:7:5}$suffix.tar.zst"
+          curl --retry 2 --connect-timeout 15 -fsSL "https://github.com/shivammathur/php-ubuntu/releases/download/builds/$file" -o "$file"
+          grep -F "  $file" archives.sha256 | sha256sum -c -
+          mv "$file" published.tar.zst
+          zstd -dc published.tar.zst > original.tar
+          tar -xf original.tar ./usr/sbin/merge_status ./var/lib/dpkg/status-diff
+      - name: Compare Python invocations and archive formats
+        run: /usr/bin/python3 profile-install.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}-${{ matrix.series }}-${{ matrix.build }}
+          path: reports
+          retention-days: 7
