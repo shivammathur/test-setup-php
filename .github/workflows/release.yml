@@ -1,0 +1,61 @@
+name: Check the public php-builder installer
+on: [push]
+permissions:
+  contents: read
+jobs:
+  install:
+    name: PHP ${{ matrix.php }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {php: '8.7', os: ubuntu-24.04, asan: 'false', ts: nts}
+          - {php: '8.5', os: ubuntu-24.04, asan: 'false', ts: nts, extensions: event}
+          - {php: '8.1', os: ubuntu-24.04-arm, asan: 'true', ts: zts}
+    env:
+      use_builds_cache: 'false'
+      update: 'true'
+      fail_fast: 'true'
+      asan: ${{ matrix.asan }}
+      phpts: ${{ matrix.ts }}
+      PHP_VERSION: ${{ matrix.php }}
+      EXPECTED: e2931724989819914ae2f8577c8cc05c74e9284953901c193b23ab1c6cf35849
+    steps:
+      - name: Verify public release propagation
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if curl --connect-timeout 8 --max-time 30 -fsSL https://github.com/shivammathur/php-builder/releases/latest/download/install.sh -o /tmp/released.sh &&
+              echo "$EXPECTED  /tmp/released.sh" | sha256sum -c -; then break; fi
+            if [[ $attempt = 5 ]]; then exit 1; fi
+            sleep 20
+          done
+          bash -n /tmp/released.sh
+      - uses: shivammathur/setup-php@66b6f05294a4bdbdbb04116c1463dc847c6cd6aa
+        with:
+          php-version: ${{ matrix.php }}
+          tools: none
+          extensions: ${{ matrix.extensions || '' }}
+      - name: Verify the installer used by setup-php
+        run: |
+          set -euo pipefail
+          echo "$EXPECTED  /tmp/install.sh" | sha256sum -c -
+          cmp /tmp/released.sh /tmp/install.sh
+          php -v
+          php -r 'if (PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION !== getenv("PHP_VERSION") || (bool) PHP_ZTS !== (getenv("phpts") === "zts")) exit(1);'
+          php-cgi -v
+          phpize -v
+          pecl -V
+          systemctl is-active "php$PHP_VERSION-fpm"
+          for h in event2/event.h openssl/ssl.h librdkafka/rdkafka.h; do test -s "/usr/include/$h"; done
+          if [[ $PHP_VERSION = 8.5 ]]; then
+            php --ri event
+            php -r 'echo (new EventBase())->getMethod(), PHP_EOL;'
+            php -d extension=rdkafka -r 'new RdKafka\Conf(); echo phpversion("rdkafka"),PHP_EOL;'
+          fi
+          if [[ $PHP_VERSION = 8.1 ]]; then
+            php -d opcache.enable_cli=1 -r 'if (!opcache_get_status(false)["jit"]["on"]) exit(1);'
+            php -d extension=mongodb -r 'echo phpversion("mongodb"), PHP_EOL; if (phpversion("mongodb") !== "2.5.11") exit(1);'
+          fi
