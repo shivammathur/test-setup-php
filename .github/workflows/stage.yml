@@ -1,0 +1,58 @@
+name: Stage matched zstd downloads
+on:
+  push:
+    branches: [test/php-ubuntu-pzstd-download-20261219]
+    paths: ['.github/workflows/stage.yml', 'stage.sh']
+permissions:
+  contents: write
+env:
+  TAG: php-ubuntu-pzstd-${{ github.run_id }}
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Prepare a temporary prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --latest=false --title "Temporary PHP 8.4 compression benchmark" \
+            --notes "GitHub Releases download samples for the php-ubuntu installer benchmark. Each set contains identical tar data."
+  prepare:
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
+        build: [release, debug]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compress and check identical tar streams
+        env:
+          IMAGE: ${{ matrix.os }}
+          BUILD: ${{ matrix.build }}
+        run: bash stage.sh
+      - name: Upload sample files to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" samples/*.tar.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manifests-${{ matrix.os }}-${{ matrix.build }}
+          path: reports/
+          retention-days: 7
+  publish:
+    runs-on: ubuntu-24.04
+    needs: prepare
+    steps:
+      - name: Confirm all samples and publish the temporary prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')
+          test "$count" -eq 36
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
