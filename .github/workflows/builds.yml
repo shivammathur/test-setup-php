@@ -1,0 +1,63 @@
+name: Install the public Ubuntu builds release via setup-php v2
+on:
+  push:
+    branches: [test/php-ubuntu-get-builds-20261219]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.build }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
+        build: [release, debug]
+    steps:
+      - name: Check GitHub release propagation before invoking the public action
+        run: |
+          check_asset() {
+            local name=$1 path=$2 code
+            code=$(curl --connect-timeout 8 --max-time 20 -sSL -w '%{http_code}' -D "$RUNNER_TEMP/$name.headers" -o "$RUNNER_TEMP/$name" "https://github.com/shivammathur/php-ubuntu/releases/$path/install.sh")
+            echo "$name HTTP $code"
+            grep -Ei '^(date|last-modified|age|x-cache|content-length|retry-after):' "$RUNNER_TEMP/$name.headers" || true
+            sha256sum "$RUNNER_TEMP/$name"
+            [[ "$code" = 200 ]] && echo "199394614768098bcbbb4135b18a304e3844d7570fa52ce39b154a6518794c5f  $RUNNER_TEMP/$name" | sha256sum -c -
+          }
+          for delay in 0 20 40 60 90 120; do
+            sleep "$delay"
+            if check_asset latest latest/download && check_asset builds download/builds; then exit 0; fi
+            if grep -qi '^retry-after:' "$RUNNER_TEMP"/*.headers; then exit 1; fi
+          done
+          exit 1
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: none
+          coverage: none
+        env:
+          fail-fast: 'true'
+          update: 'true'
+          debug: ${{ matrix.build == 'debug' }}
+      - name: Verify public installer, PHP, FPM and APT
+        run: |
+          sha256sum /tmp/install.sh
+          echo "199394614768098bcbbb4135b18a304e3844d7570fa52ce39b154a6518794c5f  /tmp/install.sh" | sha256sum -c -
+          test -z "$(find /tmp -maxdepth 1 -name 'php_8.4-*.tar.zst' -print -quit)"
+          test ! -e /usr/sbin/merge_status
+          test ! -e /var/lib/dpkg/status-orig
+          php -v
+          php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 ? 0 : 1);'
+          [[ "$(php-config --version)" = 8.4.* ]]
+          [[ "$(php-cgi -v)" = "PHP 8.4."* ]]
+          sudo php-fpm8.4 -t
+          systemctl is-active php8.4-fpm
+          sudo python3 - <<'PY'
+          import socket
+          with socket.socket(socket.AF_UNIX) as s:
+              s.settimeout(3)
+              s.connect('/run/php/php8.4-fpm.sock')
+          PY
+          sudo apt-get check
+          apt-get -s install jq
