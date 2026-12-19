@@ -1,0 +1,112 @@
+name: Validate cold and warm php-builder installs through setup-php
+on: [push]
+permissions:
+  contents: read
+jobs:
+  install:
+    name: ${{ matrix.variant }} ${{ matrix.image || matrix.os }} ${{ matrix.mode || 'nts' }} ${{ matrix.trial || '1' }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, ubuntu-22.04-arm, ubuntu-24.04-arm, ubuntu-26.04-arm]
+        variant: [baseline, candidate]
+        extra: [false]
+        include:
+          - {os: ubuntu-24.04, variant: baseline, trial: 2, extra: true}
+          - {os: ubuntu-24.04, variant: candidate, trial: 2, extra: true}
+          - {os: ubuntu-24.04, variant: baseline, trial: 3, extra: true}
+          - {os: ubuntu-24.04, variant: candidate, trial: 3, extra: true}
+          - {os: ubuntu-26.04, variant: baseline, trial: 2, extra: true}
+          - {os: ubuntu-26.04, variant: candidate, trial: 2, extra: true}
+          - {os: ubuntu-26.04, variant: baseline, trial: 3, extra: true}
+          - {os: ubuntu-26.04, variant: candidate, trial: 3, extra: true}
+          - {os: ubuntu-26.04-arm, variant: baseline, trial: 2, extra: true}
+          - {os: ubuntu-26.04-arm, variant: candidate, trial: 2, extra: true}
+          - {os: ubuntu-26.04-arm, variant: baseline, trial: 3, extra: true}
+          - {os: ubuntu-26.04-arm, variant: candidate, trial: 3, extra: true}
+          - {os: ubuntu-22.04-arm, variant: baseline, trial: 2, extra: true}
+          - {os: ubuntu-22.04-arm, variant: candidate, trial: 2, extra: true}
+          - {os: ubuntu-22.04-arm, variant: baseline, trial: 3, extra: true}
+          - {os: ubuntu-22.04-arm, variant: candidate, trial: 3, extra: true}
+          - {os: ubuntu-24.04, variant: candidate, mode: asan, extra: true}
+          - {os: ubuntu-24.04, variant: candidate, mode: zts, extra: true}
+          - {os: ubuntu-22.04, variant: candidate, mode: debug, extra: true}
+          - {os: ubuntu-24.04, variant: baseline, image: 'ubuntu:24.04', extra: true}
+          - {os: ubuntu-24.04, variant: candidate, image: 'ubuntu:24.04', extra: true}
+          - {os: ubuntu-24.04, variant: baseline, image: 'debian:12', extra: true}
+          - {os: ubuntu-24.04, variant: candidate, image: 'debian:12', extra: true}
+          - {os: ubuntu-24.04, variant: candidate, image: 'debian:13', extra: true}
+          - {os: ubuntu-24.04, variant: candidate, image: 'ubuntu:22.04', extra: true}
+          - {os: ubuntu-24.04, variant: candidate, image: 'ubuntu:26.04', extra: true}
+          - {os: ubuntu-24.04, variant: candidate, mode: full, extra: true}
+          - {os: ubuntu-24.04, variant: candidate, mode: devtools, extra: true}
+    env:
+      PHP_BUILDER_DEPS: ${{ matrix.mode == 'full' && 'full' || '' }}
+      PHP_VERSION: '8.5'
+      TEST_VARIANT: ${{ matrix.variant }}
+      TEST_MODE: ${{ matrix.mode || 'nts' }}
+      PHP_BUILDER_TIMINGS: /tmp/bench.tsv
+      use_builds_cache: 'false'
+      update: 'true'
+      fail_fast: 'true'
+      asan: ${{ matrix.mode == 'asan' && 'true' || 'false' }}
+      debug: ${{ matrix.mode == 'debug' && 'true' || 'false' }}
+      phpts: ${{ matrix.mode == 'zts' && 'zts' || 'nts' }}
+      runner: ${{ matrix.image && 'self-hosted' || 'github' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: 66b6f05294a4bdbdbb04116c1463dc847c6cd6aa
+          path: setup-php
+          persist-credentials: false
+      - name: Select the instrumented installer for the direct path
+        run: |
+          # shellcheck disable=SC2016
+          sed -i -e '/^  get -q -e \/tmp\/install.sh /c\  [[ $repo = php-builder ]] || exit 1\n  cp "$GITHUB_WORKSPACE/$TEST_VARIANT.sh" /tmp/install.sh' \
+                 -e '/^  bash \/tmp\/install.sh /s|$| >>/tmp/install.log 2>\&1 \|\| exit 1|' setup-php/src/scripts/unix.sh
+          bash -n setup-php/src/scripts/unix.sh
+          date +%s%3N >/tmp/start
+      - name: First setup
+        uses: ./setup-php
+        with: &inputs
+          php-version: '8.5'
+          tools: ${{ matrix.mode == 'devtools' && 'none, phpize' || 'none' }}
+      - name: Check first setup
+        run: |
+          echo "First action ms $(( $(date +%s%3N) - $(cat /tmp/start) ))"
+          bash check.sh
+          mv /tmp/bench.tsv /tmp/cold.tsv
+          date +%s%3N >/tmp/start
+      - name: Repeat setup
+        if: ${{ !matrix.mode }}
+        uses: ./setup-php
+        with: *inputs
+      - name: Check repeat setup
+        if: ${{ !matrix.mode }}
+        run: |
+          echo "Repeat action ms $(( $(date +%s%3N) - $(cat /tmp/start) ))"
+          bash check.sh
+      - name: Print phase timings and APT results
+        if: always()
+        run: |
+          for file in /tmp/cold.tsv /tmp/bench.tsv; do
+            if [[ -e $file ]]; then echo "PHASES $file"; cat "$file"; fi
+          done
+          grep -E 'upgraded,|Need to get|After this operation|^E:|^Err:|^W:|^Error:|Warning:|not found|Fetched ' /tmp/install.log | tail -100 || :
+          grep -E '^Setting up |The following packages will be upgraded' /tmp/install.log | tail -60 || :
+          tail -35 /tmp/install.log || :
+      - name: Verify source extension build and SAPIs
+        if: ${{ matrix.variant == 'candidate' && !matrix.trial && matrix.mode != 'asan' }}
+        run: |
+          bash scripts/test_pecl.sh
+          if [[ $runner == github && $TEST_MODE == nts ]]; then bash scripts/test_sapi.sh; fi
