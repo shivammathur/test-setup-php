@@ -2,7 +2,7 @@ from pathlib import Path
 import hashlib
 
 Path('reports').mkdir(exist_ok=True)
-assert hashlib.sha256(Path('published.sh').read_bytes()).hexdigest() == 'fafc5d993d27108c7a1556227dc11996ac9e466292ca9db0b7042a3a114b1f94'
+assert hashlib.sha256(Path('published.sh').read_bytes()).hexdigest() == '7bc5bfea71696b0927367eb887e2710d44c6f17216fbd47add5a4cb181543e99'
 script = Path('setup-php/src/scripts/unix.sh')
 text = script.read_text()
 needle = '  get -q -e /tmp/install.sh '
