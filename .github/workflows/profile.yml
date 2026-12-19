@@ -1,0 +1,46 @@
+name: Profile Windows PHP extension setup
+on: push
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: ${{ matrix.os }} PHP ${{ matrix.php }} sample ${{ matrix.sample }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        php: ['8.2', '8.4', '8.5', '8.6']
+        sample: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 1a5a28f0ea7af2f1a1d04a88124b9ded34d1a3a8
+          path: action
+          persist-credentials: false
+      - name: Time the exact PhpManager release and action on this runner
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\PhpManager.zip"
+          Invoke-WebRequest -Uri https://github.com/mlocati/powershell-phpmanager/releases/download/1.36.2/PhpManager.zip -OutFile $zip
+          ./instrument.ps1 -Zip $zip -Dir C:\tools\php
+      - name: Profile the eight-extension workload
+        uses: ./action
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: xml, opcache, gd, intl, zip, mysqli, pdo_mysql, fileinfo
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Check actual loaded modules
+        shell: pwsh
+        run: |
+          php -v
+          php -m
+          php -r 'foreach (["xml","Zend OPcache","gd","intl","zip","mysqli","pdo_mysql","fileinfo"] as $m) if (!extension_loaded($m)) throw new Exception($m);'
+          if ($LASTEXITCODE) { throw 'Missing module' }
