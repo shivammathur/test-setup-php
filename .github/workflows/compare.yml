@@ -1,0 +1,60 @@
+name: Compare GitHub release downloads through PHP installation
+on:
+  push:
+    branches: [test/php-ubuntu-pzstd-download-20261219]
+    paths-ignore: ['.github/workflows/stage.yml', 'stage.sh']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.build }} order ${{ matrix.order }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [0, 1, 2, 3, 4, 5]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
+        build: [release, debug]
+    env:
+      IMAGE: ${{ matrix.os }}
+      BUILD: ${{ matrix.build }}
+      ORDER: ${{ matrix.order }}
+      PHP_VERSION: '8.4'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: c91f2a269170e088f7ac26baf75b2ed61772ce8a
+          path: setup-php
+          persist-credentials: false
+      - name: Select the first codec and set up identical logging
+        run: python3 prepare.py
+      - name: Fresh download and install with setup-php
+        uses: ./setup-php
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: none
+        env:
+          debug: ${{ matrix.build == 'debug' }}
+          update: 'true'
+      - name: Verify PHP, FPM, package metadata and downloaded bytes
+        run: bash verify.sh first
+      - name: Compare two rounds with new downloads in balanced order
+        run: bash repeat.sh
+      - name: Validate final package state and report timings
+        run: |
+          bash check-test-packages.sh "$PHP_VERSION" "$IMAGE" success success
+          grep -Fx broken=false "reports/$PHP_VERSION-$IMAGE.env"
+          apt-get -s install jq >reports/downstream.log
+          python3 report.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}-${{ matrix.build }}-${{ matrix.order }}
+          path: reports/
+          retention-days: 7
