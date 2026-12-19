@@ -1,0 +1,36 @@
+name: Relay runner routing
+on:
+  push:
+    branches: [test/relay-ubuntu-2404-20261219-082550]
+permissions: {}
+jobs:
+  probe:
+    name: Ubuntu 24.04 probe ${{ matrix.attempt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3]
+    outputs:
+      environment: ${{ steps.report.outputs.environment }}
+    steps:
+      - name: Identify assigned runner
+        id: report
+        shell: bash
+        run: |
+          printf 'Runner name=%s environment=%s arch=%s\n' "$RUNNER_NAME" "$RUNNER_ENVIRONMENT" "$RUNNER_ARCH"
+          printf 'environment=%s\n' "$RUNNER_ENVIRONMENT" >> "$GITHUB_OUTPUT"
+  control:
+    name: Independent custom label control
+    needs: probe
+    if: needs.probe.outputs.environment == 'github-hosted'
+    runs-on: relay-control-20261219-082550
+    timeout-minutes: 2
+    steps:
+      - name: Check self-hosted identity
+        shell: bash
+        run: |
+          printf 'Runner name=%s environment=%s arch=%s\n' "$RUNNER_NAME" "$RUNNER_ENVIRONMENT" "$RUNNER_ARCH"
+          test "$RUNNER_ENVIRONMENT" = self-hosted
