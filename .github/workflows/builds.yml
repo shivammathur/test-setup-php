@@ -15,6 +15,22 @@ jobs:
         os: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
         build: [release, debug]
     steps:
+      - name: Check GitHub release propagation before invoking the public action
+        run: |
+          check_asset() {
+            local name=$1 path=$2 code
+            code=$(curl --connect-timeout 8 --max-time 20 -sSL -w '%{http_code}' -D "$RUNNER_TEMP/$name.headers" -o "$RUNNER_TEMP/$name" "https://github.com/shivammathur/php-ubuntu/releases/$path/install.sh")
+            echo "$name HTTP $code"
+            grep -Ei '^(date|last-modified|age|x-cache|content-length|retry-after):' "$RUNNER_TEMP/$name.headers" || true
+            sha256sum "$RUNNER_TEMP/$name"
+            [[ "$code" = 200 ]]
+          }
+          for delay in 0 30 60 90 120; do
+            sleep "$delay"
+            if check_asset latest latest/download && grep -q 'set -o pipefail' "$RUNNER_TEMP/latest"; then break; fi
+            if grep -qi '^retry-after:' "$RUNNER_TEMP/latest.headers"; then break; fi
+          done
+          check_asset builds download/builds
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
@@ -26,6 +42,7 @@ jobs:
           debug: ${{ matrix.build == 'debug' }}
       - name: Verify public installer, PHP, FPM and APT
         run: |
+          sha256sum /tmp/install.sh
           echo "3aa2494b7d6a7f62c2b2763f14611645645359859a306745255af02ce01a3acb  /tmp/install.sh" | sha256sum -c -
           test -z "$(find /tmp -maxdepth 1 -name 'php_8.4-*.tar.zst' -print -quit)"
           test ! -e /usr/sbin/merge_status
