@@ -1,0 +1,78 @@
+name: Repeat php-builder timings on Ubuntu 22.04 ARM64 and 26.04 x64
+on: [push]
+permissions:
+  contents: read
+jobs:
+  install:
+    name: ${{ matrix.variant }} ${{ matrix.os }} ${{ matrix.mode || 'nts' }} ${{ matrix.trial || '1' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [nts]
+        os: [ubuntu-22.04-arm, ubuntu-26.04]
+        variant: [baseline, candidate]
+        trial: [2, 3]
+    env:
+      PHP_BUILDER_DEPS: ${{ matrix.mode == 'full' && 'full' || '' }}
+      PHP_VERSION: '8.5'
+      TEST_VARIANT: ${{ matrix.variant }}
+      TEST_MODE: ${{ matrix.mode || 'nts' }}
+      PHP_BUILDER_TIMINGS: /tmp/bench.tsv
+      use_builds_cache: 'false'
+      update: 'true'
+      fail_fast: 'true'
+      asan: ${{ matrix.mode == 'asan' && 'true' || 'false' }}
+      debug: ${{ matrix.mode == 'debug' && 'true' || 'false' }}
+      phpts: ${{ matrix.mode == 'zts' && 'zts' || 'nts' }}
+      runner: github
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: c0f212637ddc1b756cff769922b518ca3a3410d6
+          path: setup-php
+          persist-credentials: false
+      - name: Select the instrumented installer for the direct path
+        run: |
+          # shellcheck disable=SC2016
+          sed -i -e '/^  get -q -e \/tmp\/install.sh /c\  [[ $repo = php-builder ]] || exit 1\n  cp "$GITHUB_WORKSPACE/$TEST_VARIANT.sh" /tmp/install.sh' \
+                 -e '/^  bash \/tmp\/install.sh /s|$| >>/tmp/install.log 2>\&1 \|\| exit 1|' setup-php/src/scripts/unix.sh
+          bash -n setup-php/src/scripts/unix.sh
+          date +%s%3N >/tmp/start
+      - name: First setup
+        uses: ./setup-php
+        with: &inputs
+          php-version: '8.5'
+          tools: ${{ matrix.mode == 'devtools' && 'none, phpize' || 'none' }}
+      - name: Check first setup
+        run: |
+          echo "First action ms $(( $(date +%s%3N) - $(cat /tmp/start) ))"
+          bash check.sh
+          mv /tmp/bench.tsv /tmp/cold.tsv
+          date +%s%3N >/tmp/start
+      - name: Repeat setup
+        if: ${{ matrix.mode == 'nts' }}
+        uses: ./setup-php
+        with: *inputs
+      - name: Check repeat setup
+        if: ${{ matrix.mode == 'nts' }}
+        run: |
+          echo "Repeat action ms $(( $(date +%s%3N) - $(cat /tmp/start) ))"
+          bash check.sh
+      - name: Print phase timings and APT results
+        if: always()
+        run: |
+          for file in /tmp/cold.tsv /tmp/bench.tsv; do
+            if [[ -e $file ]]; then echo "PHASES $file"; cat "$file"; fi
+          done
+          grep -E 'upgraded,|Need to get|After this operation|^E:|^Err:|^W:|^Error:|Warning:|not found|Fetched ' /tmp/install.log | tail -100 || :
+          grep -E '^Setting up |The following packages will be upgraded' /tmp/install.log | tail -60 || :
+          tail -35 /tmp/install.log || :
