@@ -1,0 +1,80 @@
+name: Validate Windows PHP setup candidate
+on: push
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: ${{ matrix.os }} PHP ${{ matrix.php }} ${{ matrix.profile }} sample ${{ matrix.sample }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        php: ['8.0', '8.1', '8.4', '8.5', '8.6']
+        profile: [bundled]
+        sample: [1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup PHP
+        id: setup
+        uses: ./
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.profile == 'bundled' && 'xml, opcache, gd, intl, zip, mysqli, pdo_mysql, fileinfo' || '' }}
+        env:
+          fail-fast: 'true'
+          verbose: 'true'
+      - name: Validate installed PHP, extensions, PhpManager and Composer
+        env:
+          EXPECTED_PHP: ${{ matrix.php }}
+          ACTUAL_PHP: ${{ steps.setup.outputs.php-version }}
+          PROFILE_NAME: ${{ matrix.profile }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manager = Get-Command Get-Php -ErrorAction Stop
+          if ($manager.ModuleName -ne 'PhpManager') { throw 'PhpManager unavailable' }
+          $php = Get-Php -Path C:\tools\php
+          if ($php.FullVersion -ne $env:ACTUAL_PHP -or $php.MajorMinorVersion -ne $env:EXPECTED_PHP -or $php.ThreadSafe) { throw 'PHP version or build mismatch' }
+          if (!(Test-Path -LiteralPath $env:OPENSSL_CONF -PathType Leaf)) { throw 'Missing OpenSSL configuration' }
+          php --ini
+          php -v
+          php -m
+          php -r '
+            if (PHP_VERSION !== getenv("ACTUAL_PHP") || PHP_INT_SIZE !== 8 || PHP_ZTS) exit(2);
+            $required = ["openssl","curl","mbstring","Zend OPcache"];
+            if (getenv("PROFILE_NAME") === "bundled") $required = array_merge($required, ["xml","gd","intl","zip","mysqli","pdo_mysql","fileinfo"]);
+            foreach ($required as $ext) if (!extension_loaded($ext)) throw new Exception($ext);
+            foreach (["curl.cainfo","openssl.cafile"] as $key) {
+              $file = ini_get($key);
+              if (!$file || !is_file($file) || !str_contains(file_get_contents($file), "BEGIN CERTIFICATE")) throw new Exception($key);
+              echo $key," ",$file," ",hash_file("sha256",$file),PHP_EOL;
+            }
+            if (ini_get("memory_limit") !== "-1" || date_default_timezone_get() !== "UTC") exit(3);
+          '
+          if ($LASTEXITCODE) { throw "PHP validation failed ($LASTEXITCODE)" }
+          composer --version
+          if ($LASTEXITCODE) { throw 'Composer validation failed' }
+          Write-Host "Validated PHP $($php.FullVersion), $($manager.Source), $env:OPENSSL_CONF"
+
+      - name: Repeat with a different ini and no update
+        uses: ./
+        with:
+          php-version: pre-installed
+          tools: none
+          ini-file: none
+          ini-values: memory_limit=345M
+          extensions: gd, sqlite
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Check repeat install and PhpManager functions
+        shell: pwsh
+        run: |
+          $php = Get-Php -Path C:\tools\php
+          Get-PhpExtension -Path C:\tools\php | Format-Table Handle, State
+          if (!$php) { throw 'Missing PhpManager' }
+          php -r 'if (!extension_loaded("gd") || !extension_loaded("sqlite3") || ini_get("memory_limit") !== "345M") exit(4);'
