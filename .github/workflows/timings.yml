@@ -1,0 +1,57 @@
+name: Windows PHP install timings
+on: push
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: ${{ matrix.os }} PHP ${{ matrix.php }} ${{ matrix.profile }} sample ${{ matrix.sample }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        php: ['8.2', '8.4', '8.5', '8.6']
+        profile: [default, bundled]
+        sample: [1, 2, 3]
+    steps:
+      - name: Setup PHP
+        id: setup
+        uses: shivammathur/setup-php@1694b6f13a843f9e232576dd1c5a9f1cfe443947
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.profile == 'bundled' && 'xml, opcache, gd, intl, zip, mysqli, pdo_mysql, fileinfo' || '' }}
+        env:
+          fail-fast: 'true'
+      - name: Validate installed PHP, extensions, PhpManager and Composer
+        env:
+          EXPECTED_PHP: ${{ matrix.php }}
+          ACTUAL_PHP: ${{ steps.setup.outputs.php-version }}
+          PROFILE_NAME: ${{ matrix.profile }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manager = Get-Command Get-Php -ErrorAction Stop
+          if ($manager.ModuleName -ne 'PhpManager') { throw 'PhpManager unavailable' }
+          $php = Get-Php -Path C:\tools\php
+          if ($php.FullVersion -ne $env:ACTUAL_PHP -or $php.MajorMinorVersion -ne $env:EXPECTED_PHP -or $php.ThreadSafe) { throw 'PHP version or build mismatch' }
+          if (!(Test-Path -LiteralPath $env:OPENSSL_CONF -PathType Leaf)) { throw 'Missing OpenSSL configuration' }
+          php --ini
+          php -v
+          php -m
+          php -r '
+            if (PHP_VERSION !== getenv("ACTUAL_PHP") || PHP_INT_SIZE !== 8 || PHP_ZTS) exit(2);
+            $required = ["openssl","curl","mbstring","Zend OPcache"];
+            if (getenv("PROFILE_NAME") === "bundled") $required = array_merge($required, ["xml","gd","intl","zip","mysqli","pdo_mysql","fileinfo"]);
+            foreach ($required as $ext) if (!extension_loaded($ext)) throw new Exception($ext);
+            foreach (["curl.cainfo","openssl.cafile"] as $key) {
+              $file = ini_get($key);
+              if (!$file || !is_file($file) || !str_contains(file_get_contents($file), "BEGIN CERTIFICATE")) throw new Exception($key);
+              echo $key," ",$file," ",hash_file("sha256",$file),PHP_EOL;
+            }
+            if (ini_get("memory_limit") !== "-1" || date_default_timezone_get() !== "UTC") exit(3);
+          '
+          if ($LASTEXITCODE) { throw "PHP validation failed ($LASTEXITCODE)" }
+          composer --version
+          if ($LASTEXITCODE) { throw 'Composer validation failed' }
+          Write-Host "Validated PHP $($php.FullVersion), $($manager.Source), $env:OPENSSL_CONF"
