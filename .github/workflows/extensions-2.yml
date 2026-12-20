@@ -1,0 +1,655 @@
+name: Extensions · paired timings 2
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+env:
+  fail-fast: 'true'
+'on': push
+jobs:
+  activation-main:
+    name: main ${{ matrix.sample }} · PHP ${{ matrix.php }} with ${{ matrix.extensions }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - expect: intl,redis,gd,imagick,xml
+          extensions: intl, redis, gd, imagick, xml
+          php: '8.4'
+          tools: ''
+          sample: 2
+        - expect: intl,redis,gd,imagick,xml
+          extensions: intl, redis, gd, imagick, xml
+          php: '8.4'
+          tools: ''
+          sample: 4
+        - expect: http,raphf
+          extensions: pecl_http
+          php: '8.3'
+          tools: ''
+          sample: 2
+        - expect: http,raphf
+          extensions: pecl_http
+          php: '8.3'
+          tools: ''
+          sample: 4
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 2
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 4
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 6
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 8
+        - expect: phalcon=4,psr
+          extensions: phalcon4
+          php: '7.4'
+          tools: ''
+          sample: 1
+        - expect: phalcon=4,psr
+          extensions: phalcon4
+          php: '7.4'
+          tools: ''
+          sample: 3
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 1
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 3
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 5
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 7
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 9
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      with:
+        php-version: ${{ matrix.php }}
+        extensions: ${{ matrix.extensions }}
+        tools: ${{ matrix.tools || 'none' }}
+        coverage: ${{ matrix.tools == 'blackfire' && 'none' || '' }}
+    - name: Inspect loaded modules and versions from a new process
+      run: |
+        php --ini
+        php tests/extensions.php '${{ matrix.expect }}'
+        if ($LASTEXITCODE) { throw 'Unexpected extension state' }
+        if ('${{ matrix.tools }}' -eq 'blackfire') { blackfire version }
+  activation-before:
+    name: before ${{ matrix.sample }} · PHP ${{ matrix.php }} with ${{ matrix.extensions }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - expect: intl,redis,gd,imagick,xml
+          extensions: intl, redis, gd, imagick, xml
+          php: '8.4'
+          tools: ''
+          sample: 2
+        - expect: intl,redis,gd,imagick,xml
+          extensions: intl, redis, gd, imagick, xml
+          php: '8.4'
+          tools: ''
+          sample: 4
+        - expect: http,raphf
+          extensions: pecl_http
+          php: '8.3'
+          tools: ''
+          sample: 2
+        - expect: http,raphf
+          extensions: pecl_http
+          php: '8.3'
+          tools: ''
+          sample: 4
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 2
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 4
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 6
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 8
+        - expect: phalcon=4,psr
+          extensions: phalcon4
+          php: '7.4'
+          tools: ''
+          sample: 1
+        - expect: phalcon=4,psr
+          extensions: phalcon4
+          php: '7.4'
+          tools: ''
+          sample: 3
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 1
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 3
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 5
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 7
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 9
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: shivammathur/setup-php@8674a1d47540be2eb7729d42a388bd7ed93c4314
+      with:
+        php-version: ${{ matrix.php }}
+        extensions: ${{ matrix.extensions }}
+        tools: ${{ matrix.tools || 'none' }}
+        coverage: ${{ matrix.tools == 'blackfire' && 'none' || '' }}
+    - name: Inspect loaded modules and versions from a new process
+      run: |
+        php --ini
+        php tests/extensions.php '${{ matrix.expect }}'
+        if ($LASTEXITCODE) { throw 'Unexpected extension state' }
+        if ('${{ matrix.tools }}' -eq 'blackfire') { blackfire version }
+  activation-fixed:
+    name: fixed ${{ matrix.sample }} · PHP ${{ matrix.php }} with ${{ matrix.extensions }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - expect: intl,redis,gd,imagick,xml
+          extensions: intl, redis, gd, imagick, xml
+          php: '8.4'
+          tools: ''
+          sample: 2
+        - expect: intl,redis,gd,imagick,xml
+          extensions: intl, redis, gd, imagick, xml
+          php: '8.4'
+          tools: ''
+          sample: 4
+        - expect: http,raphf
+          extensions: pecl_http
+          php: '8.3'
+          tools: ''
+          sample: 2
+        - expect: http,raphf
+          extensions: pecl_http
+          php: '8.3'
+          tools: ''
+          sample: 4
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 2
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 4
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 6
+        - expect: phalcon=3
+          extensions: phalcon3
+          php: '7.3'
+          tools: ''
+          sample: 8
+        - expect: phalcon=4,psr
+          extensions: phalcon4
+          php: '7.4'
+          tools: ''
+          sample: 1
+        - expect: phalcon=4,psr
+          extensions: phalcon4
+          php: '7.4'
+          tools: ''
+          sample: 3
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 1
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 3
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 5
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 7
+        - expect: phalcon=5
+          extensions: phalcon5
+          php: '8.3'
+          tools: ''
+          sample: 9
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: shivammathur/setup-php@abb9af83712fee9c51517278768bab1b26d59863
+      with:
+        php-version: ${{ matrix.php }}
+        extensions: ${{ matrix.extensions }}
+        tools: ${{ matrix.tools || 'none' }}
+        coverage: ${{ matrix.tools == 'blackfire' && 'none' || '' }}
+    - name: Inspect loaded modules and versions from a new process
+      run: |
+        php --ini
+        php tests/extensions.php '${{ matrix.expect }}'
+        if ($LASTEXITCODE) { throw 'Unexpected extension state' }
+        if ('${{ matrix.tools }}' -eq 'blackfire') { blackfire version }
+  coverage-main:
+    name: main ${{ matrix.sample }} · PHP ${{ matrix.php }} coverage ${{ matrix.driver }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 2
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 4
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 6
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 8
+        - driver: xdebug
+          extensions: pcov
+          ini: xdebug.mode="develop,coverage"
+          php: '8.5'
+          tools: ''
+          sample: 1
+        - driver: xdebug
+          extensions: pcov
+          ini: xdebug.mode="develop,coverage"
+          php: '8.5'
+          tools: ''
+          sample: 3
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      with:
+        php-version: ${{ matrix.php }}
+        extensions: ${{ matrix.extensions }}
+        coverage: ${{ matrix.driver }}
+        ini-values: ${{ matrix.ini }}
+        tools: ${{ matrix.tools || 'none' }}
+    - name: Measure a real line or verify JIT activation
+      working-directory: tests
+      run: php coverage.php '${{ matrix.driver }}'
+  coverage-before:
+    name: before ${{ matrix.sample }} · PHP ${{ matrix.php }} coverage ${{ matrix.driver }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 2
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 4
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 6
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 8
+        - driver: xdebug
+          extensions: pcov
+          ini: xdebug.mode="develop,coverage"
+          php: '8.5'
+          tools: ''
+          sample: 1
+        - driver: xdebug
+          extensions: pcov
+          ini: xdebug.mode="develop,coverage"
+          php: '8.5'
+          tools: ''
+          sample: 3
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: shivammathur/setup-php@8674a1d47540be2eb7729d42a388bd7ed93c4314
+      with:
+        php-version: ${{ matrix.php }}
+        extensions: ${{ matrix.extensions }}
+        coverage: ${{ matrix.driver }}
+        ini-values: ${{ matrix.ini }}
+        tools: ${{ matrix.tools || 'none' }}
+    - name: Measure a real line or verify JIT activation
+      working-directory: tests
+      run: php coverage.php '${{ matrix.driver }}'
+  coverage-fixed:
+    name: fixed ${{ matrix.sample }} · PHP ${{ matrix.php }} coverage ${{ matrix.driver }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 2
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 4
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 6
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 8
+        - driver: xdebug
+          extensions: pcov
+          ini: xdebug.mode="develop,coverage"
+          php: '8.5'
+          tools: ''
+          sample: 1
+        - driver: xdebug
+          extensions: pcov
+          ini: xdebug.mode="develop,coverage"
+          php: '8.5'
+          tools: ''
+          sample: 3
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: shivammathur/setup-php@abb9af83712fee9c51517278768bab1b26d59863
+      with:
+        php-version: ${{ matrix.php }}
+        extensions: ${{ matrix.extensions }}
+        coverage: ${{ matrix.driver }}
+        ini-values: ${{ matrix.ini }}
+        tools: ${{ matrix.tools || 'none' }}
+    - name: Measure a real line or verify JIT activation
+      working-directory: tests
+      run: php coverage.php '${{ matrix.driver }}'
+  cache-main:
+    name: main ${{ matrix.sample }} · Cache, restore and reuse a PECL DLL
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - id: cache
+      uses: shivammathur/cache-extensions@e8b53ea3726566b5b79257e5f6e518d21e101e8e
+      with:
+        php-version: '8.4'
+        extensions: redis
+        key: windows-${{ github.run_id }}-${{ github.run_attempt }}-main-${{ matrix.sample }}
+    - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      with:
+        php-version: '8.4'
+        extensions: redis
+        tools: none
+    - run: |
+        php tests/extensions.php redis
+        if ($LASTEXITCODE) { throw 'Missing Redis' }
+        (Get-FileHash C:\tools\php\ext\php_redis.dll).Hash | Set-Content redis.txt
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ steps.cache.outputs.dir }}
+        key: ${{ steps.cache.outputs.key }}-main-${{ matrix.sample }}
+    - run: |
+        Disable-PhpExtension -Path C:\tools\php -Extension redis
+        Remove-Item C:\tools\php\ext\php_redis.dll
+        php tests/extensions.php :redis
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ steps.cache.outputs.dir }}
+        key: ${{ steps.cache.outputs.key }}-main-${{ matrix.sample }}
+        fail-on-cache-miss: true
+    - run: |
+        if ((Get-FileHash C:\tools\php\ext\php_redis.dll).Hash -ne (Get-Content redis.txt)) { throw 'Cache restore failed' }
+        (Get-Item C:\tools\php\ext\php_redis.dll).LastWriteTimeUtc = [datetime]'2001-01-01'
+    - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      with:
+        php-version: '8.4'
+        extensions: redis
+        tools: none
+      env:
+        update: 'false'
+    - run: |
+        if ((Get-Item C:\tools\php\ext\php_redis.dll).LastWriteTimeUtc.Year -ne 2001) { throw 'Replaced cached DLL' }
+        php tests/extensions.php redis
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - sample: 1
+        - sample: 3
+        - sample: 5
+        - sample: 7
+        - sample: 9
+  cache-before:
+    name: before ${{ matrix.sample }} · Cache, restore and reuse a PECL DLL
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - id: cache
+      uses: shivammathur/cache-extensions@e8b53ea3726566b5b79257e5f6e518d21e101e8e
+      with:
+        php-version: '8.4'
+        extensions: redis
+        key: windows-${{ github.run_id }}-${{ github.run_attempt }}-before-${{ matrix.sample }}
+    - uses: shivammathur/setup-php@8674a1d47540be2eb7729d42a388bd7ed93c4314
+      with:
+        php-version: '8.4'
+        extensions: redis
+        tools: none
+    - run: |
+        php tests/extensions.php redis
+        if ($LASTEXITCODE) { throw 'Missing Redis' }
+        (Get-FileHash C:\tools\php\ext\php_redis.dll).Hash | Set-Content redis.txt
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ steps.cache.outputs.dir }}
+        key: ${{ steps.cache.outputs.key }}-before-${{ matrix.sample }}
+    - run: |
+        Disable-PhpExtension -Path C:\tools\php -Extension redis
+        Remove-Item C:\tools\php\ext\php_redis.dll
+        php tests/extensions.php :redis
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ steps.cache.outputs.dir }}
+        key: ${{ steps.cache.outputs.key }}-before-${{ matrix.sample }}
+        fail-on-cache-miss: true
+    - run: |
+        if ((Get-FileHash C:\tools\php\ext\php_redis.dll).Hash -ne (Get-Content redis.txt)) { throw 'Cache restore failed' }
+        (Get-Item C:\tools\php\ext\php_redis.dll).LastWriteTimeUtc = [datetime]'2001-01-01'
+    - uses: shivammathur/setup-php@8674a1d47540be2eb7729d42a388bd7ed93c4314
+      with:
+        php-version: '8.4'
+        extensions: redis
+        tools: none
+      env:
+        update: 'false'
+    - run: |
+        if ((Get-Item C:\tools\php\ext\php_redis.dll).LastWriteTimeUtc.Year -ne 2001) { throw 'Replaced cached DLL' }
+        php tests/extensions.php redis
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - sample: 1
+        - sample: 3
+        - sample: 5
+        - sample: 7
+        - sample: 9
+  cache-fixed:
+    name: fixed ${{ matrix.sample }} · Cache, restore and reuse a PECL DLL
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - id: cache
+      uses: shivammathur/cache-extensions@e8b53ea3726566b5b79257e5f6e518d21e101e8e
+      with:
+        php-version: '8.4'
+        extensions: redis
+        key: windows-${{ github.run_id }}-${{ github.run_attempt }}-fixed-${{ matrix.sample }}
+    - uses: shivammathur/setup-php@abb9af83712fee9c51517278768bab1b26d59863
+      with:
+        php-version: '8.4'
+        extensions: redis
+        tools: none
+    - run: |
+        php tests/extensions.php redis
+        if ($LASTEXITCODE) { throw 'Missing Redis' }
+        (Get-FileHash C:\tools\php\ext\php_redis.dll).Hash | Set-Content redis.txt
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ steps.cache.outputs.dir }}
+        key: ${{ steps.cache.outputs.key }}-fixed-${{ matrix.sample }}
+    - run: |
+        Disable-PhpExtension -Path C:\tools\php -Extension redis
+        Remove-Item C:\tools\php\ext\php_redis.dll
+        php tests/extensions.php :redis
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ steps.cache.outputs.dir }}
+        key: ${{ steps.cache.outputs.key }}-fixed-${{ matrix.sample }}
+        fail-on-cache-miss: true
+    - run: |
+        if ((Get-FileHash C:\tools\php\ext\php_redis.dll).Hash -ne (Get-Content redis.txt)) { throw 'Cache restore failed' }
+        (Get-Item C:\tools\php\ext\php_redis.dll).LastWriteTimeUtc = [datetime]'2001-01-01'
+    - uses: shivammathur/setup-php@abb9af83712fee9c51517278768bab1b26d59863
+      with:
+        php-version: '8.4'
+        extensions: redis
+        tools: none
+      env:
+        update: 'false'
+    - run: |
+        if ((Get-Item C:\tools\php\ext\php_redis.dll).LastWriteTimeUtc.Year -ne 2001) { throw 'Replaced cached DLL' }
+        php tests/extensions.php redis
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - sample: 1
+        - sample: 3
+        - sample: 5
+        - sample: 7
+        - sample: 9
