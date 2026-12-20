@@ -1,0 +1,68 @@
+name: Check Homebrew extension handling
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, php: '7.4', mode: dependencies, extensions: 'ast, http, raphf, propro, excimer, pcov'}
+          - {os: macos-26, php: '8.1', mode: partial, extensions: 'ast, excimer, protobuf, psr, pcov'}
+          - {os: macos-26, php: '8.5', mode: normal, extensions: 'ast, excimer, pcov, xdebug, apcu, igbinary, redis, protobuf, psr'}
+          - {os: macos-26, php: '8.4', mode: cached, extensions: 'pcov, xdebug, apcu'}
+    env:
+      MODE: ${{ matrix.mode }}
+      VERSION: ${{ matrix.php }}
+      MODULES: ${{ matrix.extensions }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 65811fdd02554037102615ac251f3f9ce86ff0a1
+          path: action
+          persist-credentials: false
+      - name: Apply and instrument candidate
+        run: |
+          git -C action apply ../batch.patch
+          shasum -a 256 action/dist/index.js action/src/scripts/darwin.sh
+          cat profile.sh >> action/src/scripts/darwin.sh
+      - name: Setup PHP
+        uses: ./action
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Check runtime, module binaries and install count
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/brew.log"
+          php -v
+          # shellcheck disable=SC2016
+          php -r '
+            foreach (explode(", ",getenv("MODULES")) as $name) {
+              if (!extension_loaded($name)) throw new Exception("Missing $name");
+              echo "Loaded ", $name, " ", phpversion($name), PHP_EOL;
+            }
+          '
+          dir=$(php-config --extension-dir)
+          for file in /opt/homebrew/opt/*@"$VERSION"/*.so; do
+            [[ -f "$file" ]] || continue
+            echo "Verify $file"
+            cmp "$file" "$dir/${file##*/}"
+          done
+          calls=$(grep -c '^install ' "$RUNNER_TEMP/brew.log" || true)
+          case "$MODE" in
+            normal|dependencies) test "$calls" -eq 1 ;;
+            cached) test "$calls" -eq 0 ;;
+            partial) test "$calls" -eq 3; test -f "$RUNNER_TEMP/injected" ;;
+          esac
