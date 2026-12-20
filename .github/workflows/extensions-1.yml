@@ -1,0 +1,102 @@
+name: Extensions · paired timings 1
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+env:
+  fail-fast: 'true'
+'on': push
+jobs:
+  coverage-main:
+    name: main ${{ matrix.sample }} · PHP ${{ matrix.php }} coverage ${{ matrix.driver }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 5
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 6
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 7
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 8
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      with:
+        php-version: ${{ matrix.php }}
+        extensions: ${{ matrix.extensions }}
+        coverage: ${{ matrix.driver }}
+        ini-values: ${{ matrix.ini }}
+        tools: ${{ matrix.tools || 'none' }}
+    - name: Measure a real line or verify JIT activation
+      working-directory: tests
+      run: php coverage.php '${{ matrix.driver }}'
+  coverage-dev:
+    name: dev ${{ matrix.sample }} · PHP ${{ matrix.php }} coverage ${{ matrix.driver }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 5
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 6
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 7
+        - driver: pcov
+          extensions: ''
+          ini: pcov.directory=api
+          php: '7.1'
+          tools: ''
+          sample: 8
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: shivammathur/setup-php@65811fdd02554037102615ac251f3f9ce86ff0a1
+      with:
+        php-version: ${{ matrix.php }}
+        extensions: ${{ matrix.extensions }}
+        coverage: ${{ matrix.driver }}
+        ini-values: ${{ matrix.ini }}
+        tools: ${{ matrix.tools || 'none' }}
+    - name: Measure a real line or verify JIT activation
+      working-directory: tests
+      run: php coverage.php '${{ matrix.driver }}'
