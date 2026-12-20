@@ -1,0 +1,55 @@
+name: Verify Composer cache for Windows PHP 8.7
+on: push
+permissions:
+  contents: read
+jobs:
+  time:
+    name: Profiling PHP ${{ matrix.php }} on ${{ matrix.os }} sample ${{ matrix.sample }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        php: ['8.6', '8.7']
+        sample: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 1464ec6e655e6eb51e9ca37bf243d6ea82c1e212
+          path: action
+          persist-credentials: false
+      - name: Add stopwatch markers to the temporary checkout
+        run: python profile.py action
+      - name: Setup PHP with the default tools
+        uses: ./action
+        id: setup
+        with:
+          php-version: ${{ matrix.php }}
+        env:
+          fail-fast: 'true'
+      - name: Read stage times and verify the build
+        if: always()
+        shell: pwsh
+        env:
+          EXPECTED: ${{ matrix.php }}
+          ACTUAL: ${{ steps.setup.outputs.php-version }}
+        run: |
+          Get-Content "$env:RUNNER_TEMP/setup-stages.txt" | ForEach-Object { "TIMING $_" }
+          $php = Get-Php -Path C:\tools\php
+          if (!$php -or $php.MajorMinorVersion -ne $env:EXPECTED -or $php.FullVersion -ne $env:ACTUAL) { throw 'PHP mismatch' }
+          Write-Host "VERIFIED $($php.FullVersion) $($php.Architecture) $((Get-Command Get-Php).ModuleName)"
+          php -v
+          php -m
+          composer --version
+          if ($LASTEXITCODE) { throw 'Composer failed' }
+          $hash = (Get-FileHash C:\tools\php\composer -Algorithm SHA256).Hash
+          if ($hash -ne '564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de') { throw "Composer checksum mismatch ($hash)" }
+          $asset = "composer-$env:EXPECTED-stable.phar"
+          $primary = "https://github.com/shivammathur/composer-cache/releases/latest/download/$asset"
+          if (!(Select-String -LiteralPath ./action/src/scripts/run.ps1 -SimpleMatch $primary -Quiet)) { throw 'Unexpected Composer URL' }
+          Write-Host "CACHE $asset $hash"
