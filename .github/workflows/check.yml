@@ -1,0 +1,159 @@
+name: Verify live Homebrew extension logs and the PHP 8.1 module set
+on: push
+permissions:
+  contents: read
+env:
+  EXTENSIONS_REQUESTED: "amqp, apcu, ast, brotli, couchbase, ds, event, excimer, expect, gearman, gnupg, grpc, igbinary, imagick, imap, interbase, lua, mailparse, maxminddb, mcrypt, memcache, memcached, mongodb, msgpack, oauth, pdo_firebird, pdo_sqlsrv, pecl_http, protobuf, psr, raphf, rdkafka, redis, seaslog, sqlsrv, snmp, ssh2, swoole, uploadprogress, v8js, uuid, vips, vld, xdebug, yaml, xlswriter, zmq, pcov, uopz"
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+  HOMEBREW_NO_ENV_HINTS: '1'
+  HOMEBREW_DOWNLOAD_CONCURRENCY: '6'
+jobs:
+  profile:
+    runs-on: macos-26
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [batch]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 65811fdd02554037102615ac251f3f9ce86ff0a1
+          path: action
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/homebrew-extensions
+          ref: 471ccc9f47550325819e184201fbb372805af9ce
+          path: tap
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/homebrew-php
+          ref: 1a1f8416c8e6fb11159c1d1fd8976673434e6e23
+          path: php-tap
+          persist-credentials: false
+      - name: Install native libraries outside the measured step
+        run: |
+          prefix=$(brew --repository)
+          mkdir -p "$prefix/Library/Taps/shivammathur"
+          mv tap "$prefix/Library/Taps/shivammathur/homebrew-extensions"
+          mv php-tap "$prefix/Library/Taps/shivammathur/homebrew-php"
+          brew trust shivammathur/extensions shivammathur/php
+          brew install --formula --overwrite rabbitmq-c zlib libevent expect tcl-tk@8 gearman gpgme grpc imagemagick libomp shivammathur/extensions/imap-uw shivammathur/extensions/firebird-client lua libmaxminddb libmemcached cyrus-sasl snappy shivammathur/extensions/firebird-client@3 libidn2 pcre librdkafka liblzf v8 e2fsprogs glib vips libyaml zeromq czmq net-snmp
+          shasum -a 256 "$prefix/Library/Homebrew/formula_installer.rb" > "$RUNNER_TEMP/installer.sha"
+      - name: Instrument local checkout
+        run: |
+          if [[ '${{ matrix.mode }}' == batch ]]; then git -C action apply ../batch.patch; fi
+          shasum -a 256 action/dist/index.js action/src/scripts/darwin.sh
+          cat profile.sh >> action/src/scripts/darwin.sh
+      - name: Setup PHP
+        uses: ./action
+        with:
+          php-version: '8.1'
+          extensions: ${{ env.EXTENSIONS_REQUESTED }}
+        env:
+          update: 'true'
+          fail-fast: 'true'
+      - name: Report timings and check Homebrew restoration
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/brew-commands"
+          awk '{n[$1]++; s[$1]+=$2} END { for(k in n) printf "PROFILE %s %d %.3fs\n", k, n[k], s[k] }' "$RUNNER_TEMP/times"
+          shasum -a 256 -c "$RUNNER_TEMP/installer.sha"
+      - name: Verify extensions and copies
+        run: |
+          php -v
+          # shellcheck disable=SC2016
+          php -r '
+            $extensions = explode(", ", getenv("EXTENSIONS_REQUESTED"));
+            foreach ($extensions as $ext) {
+              $name = $ext === "pecl_http" ? "http" : $ext;
+              if (!extension_loaded($name)) throw new Exception("Failed to load $name");
+              echo $name, " ", phpversion($name), PHP_EOL;
+            }
+            echo "LOADED ", count($extensions), PHP_EOL;
+          '
+          extdir=$(php-config --extension-dir)
+          kegs=()
+          for keg in /opt/homebrew/opt/*@8.1; do
+            for file in "$keg"/*.so; do
+              [[ -f "$file" ]] || continue
+              echo "Checking $file"
+              cmp "$file" "$extdir/${file##*/}"
+              kegs+=("${keg##*/}")
+            done
+          done
+          echo "COPIED ${#kegs[@]} modules"
+          test "${#kegs[@]}" -ge 35
+          brew linkage --test "${kegs[@]}"
+
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, php: '7.4', mode: dependencies, extensions: 'ast, http, raphf, propro, excimer, pcov'}
+          - {os: macos-26, php: '8.1', mode: partial, extensions: 'ast, excimer, protobuf, psr, pcov'}
+          - {os: macos-26, php: '8.5', mode: normal, extensions: 'ast, excimer, pcov, xdebug, apcu, igbinary, redis, protobuf, psr'}
+          - {os: macos-26, php: '8.4', mode: cached, extensions: 'pcov, xdebug, apcu'}
+    env:
+      MODE: ${{ matrix.mode }}
+      VERSION: ${{ matrix.php }}
+      MODULES: ${{ matrix.extensions }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 65811fdd02554037102615ac251f3f9ce86ff0a1
+          path: action
+          persist-credentials: false
+      - name: Apply and instrument candidate
+        run: |
+          git -C action apply ../batch.patch
+          shasum -a 256 action/dist/index.js action/src/scripts/darwin.sh
+          cat recovery.sh >> action/src/scripts/darwin.sh
+      - name: Setup PHP
+        uses: ./action
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Check runtime, module binaries and install count
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/brew.log"
+          php -v
+          # shellcheck disable=SC2016
+          php -r '
+            foreach (explode(", ",getenv("MODULES")) as $name) {
+              if (!extension_loaded($name)) throw new Exception("Missing $name");
+              echo "Loaded ", $name, " ", phpversion($name), PHP_EOL;
+            }
+          '
+          dir=$(php-config --extension-dir)
+          for file in /opt/homebrew/opt/*@"$VERSION"/*.so; do
+            [[ -f "$file" ]] || continue
+            echo "Verify $file"
+            cmp "$file" "$dir/${file##*/}"
+          done
+          calls=$(grep -c '^install ' "$RUNNER_TEMP/brew.log" || true)
+          case "$MODE" in
+            normal|dependencies) test "$calls" -eq 1 ;;
+            cached) test "$calls" -eq 0 ;;
+            partial) test "$calls" -eq 3; test -f "$RUNNER_TEMP/injected" ;;
+          esac
