@@ -1,0 +1,258 @@
+name: Tools · paired timings 1
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+'on': push
+jobs:
+  cli-main:
+    name: main ${{ matrix.sample }} · ${{ matrix.tools }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - commands: rector
+          extensions: ''
+          php: ''
+          tools: rector
+          sample: 1
+        - commands: rector
+          extensions: ''
+          php: ''
+          tools: rector
+          sample: 2
+        - commands: rector
+          extensions: ''
+          php: ''
+          tools: rector
+          sample: 3
+        - commands: rector
+          extensions: ''
+          php: ''
+          tools: rector
+          sample: 4
+        - commands: behat codecept codeception
+          extensions: ''
+          php: ''
+          tools: behat, codeception
+          sample: 1
+        - commands: behat codecept codeception
+          extensions: ''
+          php: ''
+          tools: behat, codeception
+          sample: 2
+        - commands: behat codecept codeception
+          extensions: ''
+          php: ''
+          tools: behat, codeception
+          sample: 3
+        - commands: behat codecept codeception
+          extensions: ''
+          php: ''
+          tools: behat, codeception
+          sample: 4
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Provide a Castor project
+      if: contains(matrix.tools, 'castor')
+      run: |
+        Set-Content castor.php '<?php #[\Castor\Attribute\AsTask] function example() {}'
+    - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      with:
+        php-version: ${{ matrix.php || '8.4' }}
+        tools: ${{ matrix.tools }}
+        extensions: ${{ matrix.extensions || 'fileinfo, intl, zip, sockets, sodium, gd' }}
+      env:
+        fail-fast: 'true'
+    - name: Run installed commands on PATH
+      run: ./tests/tools.ps1 '${{ matrix.commands }}'
+    - name: Verify required extensions reactivated after none
+      if: matrix.extensions == 'none'
+      run: php tests/extensions.php openssl,mbstring
+    - name: Generate gRPC client using the installed plugin
+      if: contains(matrix.tools, 'grpc_php_plugin')
+      run: |
+        $plugin = (Get-Command grpc_php_plugin.exe).Source
+        protoc "--plugin=protoc-gen-grpc=$plugin" --grpc_out=. tests/sample.proto
+        if ($LASTEXITCODE -or !(Get-ChildItem -Recurse -Filter ExampleClient.php)) { throw 'No generated client' }
+    - name: Check the requested package constraint
+      if: contains(matrix.tools, 'php-parallel-lint/')
+      run: |
+        $package = composer global show php-parallel-lint/php-parallel-lint --format=json | ConvertFrom-Json
+        if ($LASTEXITCODE -or $package.versions[0] -notmatch '^v?1\.(?:[4-9]|\d{2,})\.') { throw 'Wrong constrained package' }
+  cli-dev:
+    name: dev ${{ matrix.sample }} · ${{ matrix.tools }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - commands: rector
+          extensions: ''
+          php: ''
+          tools: rector
+          sample: 1
+        - commands: rector
+          extensions: ''
+          php: ''
+          tools: rector
+          sample: 2
+        - commands: rector
+          extensions: ''
+          php: ''
+          tools: rector
+          sample: 3
+        - commands: rector
+          extensions: ''
+          php: ''
+          tools: rector
+          sample: 4
+        - commands: behat codecept codeception
+          extensions: ''
+          php: ''
+          tools: behat, codeception
+          sample: 1
+        - commands: behat codecept codeception
+          extensions: ''
+          php: ''
+          tools: behat, codeception
+          sample: 2
+        - commands: behat codecept codeception
+          extensions: ''
+          php: ''
+          tools: behat, codeception
+          sample: 3
+        - commands: behat codecept codeception
+          extensions: ''
+          php: ''
+          tools: behat, codeception
+          sample: 4
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Provide a Castor project
+      if: contains(matrix.tools, 'castor')
+      run: |
+        Set-Content castor.php '<?php #[\Castor\Attribute\AsTask] function example() {}'
+    - uses: shivammathur/setup-php@65811fdd02554037102615ac251f3f9ce86ff0a1
+      with:
+        php-version: ${{ matrix.php || '8.4' }}
+        tools: ${{ matrix.tools }}
+        extensions: ${{ matrix.extensions || 'fileinfo, intl, zip, sockets, sodium, gd' }}
+      env:
+        fail-fast: 'true'
+    - name: Run installed commands on PATH
+      run: ./tests/tools.ps1 '${{ matrix.commands }}'
+    - name: Verify required extensions reactivated after none
+      if: matrix.extensions == 'none'
+      run: php tests/extensions.php openssl,mbstring
+    - name: Generate gRPC client using the installed plugin
+      if: contains(matrix.tools, 'grpc_php_plugin')
+      run: |
+        $plugin = (Get-Command grpc_php_plugin.exe).Source
+        protoc "--plugin=protoc-gen-grpc=$plugin" --grpc_out=. tests/sample.proto
+        if ($LASTEXITCODE -or !(Get-ChildItem -Recurse -Filter ExampleClient.php)) { throw 'No generated client' }
+    - name: Check the requested package constraint
+      if: contains(matrix.tools, 'php-parallel-lint/')
+      run: |
+        $package = composer global show php-parallel-lint/php-parallel-lint --format=json | ConvertFrom-Json
+        if ($LASTEXITCODE -or $package.versions[0] -notmatch '^v?1\.(?:[4-9]|\d{2,})\.') { throw 'Wrong constrained package' }
+  checksums-main:
+    name: main ${{ matrix.sample }} · Composer ${{ matrix.algorithm }} on download and cache hit
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - algorithm: sha512
+          digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+          sample: 1
+        - algorithm: sha512
+          digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+          sample: 2
+        - algorithm: sha512
+          digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+          sample: 3
+        - algorithm: sha512
+          digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+          sample: 4
+    steps:
+    - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      with:
+        php-version: '8.4'
+        tools: composer:2.9.8@${{ matrix.algorithm }}:${{ matrix.digest }}
+    - name: Verify the downloaded PHAR and corrupt only its temporary cache
+      run: |
+        $digest = '${{ matrix.digest }}'
+        if ((Get-FileHash C:\tools\php\composer -Algorithm '${{ matrix.algorithm }}').Hash -ne $digest) { throw 'Bad PHAR' }
+        $cache = @(Get-ChildItem "$env:TEMP\composer-*" -File | Where-Object {
+          (Get-FileHash $_ -Algorithm '${{ matrix.algorithm }}').Hash -eq $digest
+        })
+        if ($cache.Count -ne 1) { throw 'No unique tool cache entry' }
+        $cache[0].FullName | Set-Content cached.txt
+        Set-Content $cache[0].FullName 'corrupt'
+    - id: rejected
+      continue-on-error: true
+      uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      with:
+        php-version: '8.4'
+        tools: composer:2.9.8@${{ matrix.algorithm }}:${{ matrix.digest }}
+    - name: Check invalidation and preservation of working Composer
+      run: |
+        if ('${{ steps.rejected.outcome }}' -ne 'failure' -or (Test-Path (Get-Content cached.txt))) { throw 'Invalid cache accepted' }
+        if ((Get-FileHash C:\tools\php\composer -Algorithm '${{ matrix.algorithm }}').Hash -ne '${{ matrix.digest }}') { throw 'Working tool overwritten' }
+        composer --version
+  checksums-dev:
+    name: dev ${{ matrix.sample }} · Composer ${{ matrix.algorithm }} on download and cache hit
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - algorithm: sha512
+          digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+          sample: 1
+        - algorithm: sha512
+          digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+          sample: 2
+        - algorithm: sha512
+          digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+          sample: 3
+        - algorithm: sha512
+          digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+          sample: 4
+    steps:
+    - uses: shivammathur/setup-php@65811fdd02554037102615ac251f3f9ce86ff0a1
+      with:
+        php-version: '8.4'
+        tools: composer:2.9.8@${{ matrix.algorithm }}:${{ matrix.digest }}
+    - name: Verify the downloaded PHAR and corrupt only its temporary cache
+      run: |
+        $digest = '${{ matrix.digest }}'
+        if ((Get-FileHash C:\tools\php\composer -Algorithm '${{ matrix.algorithm }}').Hash -ne $digest) { throw 'Bad PHAR' }
+        $cache = @(Get-ChildItem "$env:TEMP\composer-*" -File | Where-Object {
+          (Get-FileHash $_ -Algorithm '${{ matrix.algorithm }}').Hash -eq $digest
+        })
+        if ($cache.Count -ne 1) { throw 'No unique tool cache entry' }
+        $cache[0].FullName | Set-Content cached.txt
+        Set-Content $cache[0].FullName 'corrupt'
+    - id: rejected
+      continue-on-error: true
+      uses: shivammathur/setup-php@65811fdd02554037102615ac251f3f9ce86ff0a1
+      with:
+        php-version: '8.4'
+        tools: composer:2.9.8@${{ matrix.algorithm }}:${{ matrix.digest }}
+    - name: Check invalidation and preservation of working Composer
+      run: |
+        if ('${{ steps.rejected.outcome }}' -ne 'failure' -or (Test-Path (Get-Content cached.txt))) { throw 'Invalid cache accepted' }
+        if ((Get-FileHash C:\tools\php\composer -Algorithm '${{ matrix.algorithm }}').Hash -ne '${{ matrix.digest }}') { throw 'Working tool overwritten' }
+        composer --version

@@ -1,0 +1,69 @@
+name: Recovery · paired timings 1
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+    working-directory: action
+'on': push
+jobs:
+  errors-main:
+    name: main ${{ matrix.sample }} · Error handling for ${{ matrix.group }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - group: extensions
+          sample: 1
+        - group: tools
+          sample: 1
+        - group: checksum
+          sample: 1
+        - group: inputs
+          sample: 1
+        - group: trace
+          sample: 1
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: shivammathur/setup-php
+        ref: c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        path: action
+        persist-credentials: false
+    - name: Check the action exit code and diagnostic for every case
+      run: ../tests/errors.ps1 ${{ matrix.group }}
+  errors-dev:
+    name: dev ${{ matrix.sample }} · Error handling for ${{ matrix.group }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - group: extensions
+          sample: 1
+        - group: tools
+          sample: 1
+        - group: checksum
+          sample: 1
+        - group: inputs
+          sample: 1
+        - group: trace
+          sample: 1
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: shivammathur/setup-php
+        ref: 65811fdd02554037102615ac251f3f9ce86ff0a1
+        path: action
+        persist-credentials: false
+    - name: Check the action exit code and diagnostic for every case
+      run: ../tests/errors.ps1 ${{ matrix.group }}
