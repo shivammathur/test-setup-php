@@ -1,0 +1,335 @@
+name: Windows PHP install timings
+on: push
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: ${{ matrix.os }} PHP ${{ matrix.php }} ${{ matrix.profile }} sample ${{ matrix.sample }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        php: ['8.2', '8.4', '8.5', '8.6']
+        profile: [default, bundled]
+        sample: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Trace time spent in the setup stages
+        shell: pwsh
+        run: |
+          foreach ($file in 'src/scripts/win32.generated.ps1','src/scripts/win32.ps1') {
+            $new = foreach ($line in (Get-Content $file)) {
+              if ($line -match '^\s*(Start-PhpArchive|Install-PhpArchive|Start-PhpDownloads|Initialize-Runner|Add-Printf|Install-PhpManager|Start-PhpCAInfo|\$installed = (?:Get-InstalledPhp|Test-PhpInstallation)|Add-PhpConfig|Initialize-PhpExtensions|Add-PhpCAInfo|Add-OpenSSLConf|Update-PhpCAInfo|Update-Php -Path|Set-PhpDownloadCache|Get-File -Url \$url -FallbackUrl|\$actual = &|\$bytes = \$ca|\$hash = Get-FileHash|Set-PhpIniKey -Key curl.cainfo|\$Context.Manifest = \$downloads|Install-PSPackage PhpManager|Import-Module \$module_path|\$Context.Downloads.Archive =|\[IO.Compression.ZipFile\]::ExtractToDirectory|foreach \(\$directory|\$releases = \$downloads|Install-PhpFromCache|\$downloads.CA =|\$source = &|Set-Output php-version)') {
+                'Write-Host "BENCHMARK ' + $Matches[1].Replace('$','') + '"'
+              }
+              $line
+            }
+            Set-Content $file $new
+          }
+      - name: Setup PHP
+        id: setup
+        uses: ./
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.profile == 'bundled' && 'xml, opcache, gd, intl, zip, mysqli, pdo_mysql, fileinfo' || '' }}
+        env:
+          fail-fast: 'true'
+      - name: Validate installed PHP, extensions, PhpManager and Composer
+        env:
+          EXPECTED_PHP: ${{ matrix.php }}
+          ACTUAL_PHP: ${{ steps.setup.outputs.php-version }}
+          PROFILE_NAME: ${{ matrix.profile }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manager = Get-Command Get-Php -ErrorAction Stop
+          if ($manager.ModuleName -ne 'PhpManager') { throw 'PhpManager unavailable' }
+          $php = Get-Php -Path C:\tools\php
+          if ($php.FullVersion -ne $env:ACTUAL_PHP -or $php.MajorMinorVersion -ne $env:EXPECTED_PHP -or $php.ThreadSafe) { throw 'PHP version or build mismatch' }
+          if (!(Test-Path -LiteralPath $env:OPENSSL_CONF -PathType Leaf)) { throw 'Missing OpenSSL configuration' }
+          php --ini
+          php -v
+          php -m
+          php -r '
+            if (PHP_VERSION !== getenv("ACTUAL_PHP") || PHP_INT_SIZE !== 8 || PHP_ZTS) exit(2);
+            $required = ["openssl","curl","mbstring","Zend OPcache"];
+            if (getenv("PROFILE_NAME") === "bundled") $required = array_merge($required, ["xml","gd","intl","zip","mysqli","pdo_mysql","fileinfo"]);
+            foreach ($required as $ext) if (!extension_loaded($ext)) throw new Exception($ext);
+            foreach (["curl.cainfo","openssl.cafile"] as $key) {
+              $file = ini_get($key);
+              if (!$file || !is_file($file) || !str_contains(file_get_contents($file), "BEGIN CERTIFICATE")) throw new Exception($key);
+              echo $key," ",$file," ",hash_file("sha256",$file),PHP_EOL;
+            }
+            if (ini_get("memory_limit") !== "-1" || date_default_timezone_get() !== "UTC") exit(3);
+          '
+          if ($LASTEXITCODE) { throw "PHP validation failed ($LASTEXITCODE)" }
+          composer --version
+          if ($LASTEXITCODE) { throw 'Composer validation failed' }
+          Write-Host "Validated PHP $($php.FullVersion), $($manager.Source), $env:OPENSSL_CONF"
+  compatibility:
+    name: PHP compatibility on ${{ matrix.os }} with ${{ matrix.mode }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        mode: [nts, ts, debug]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify pinned Composer and development INI
+        uses: ./
+        with:
+          php-version: '8.4'
+          ini-file: development
+          ini-values: memory_limit=321M
+          extensions: gd, :gd, zip, pdo_mysql
+          tools: composer:2.11.4@sha256:564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de
+        env:
+          PHPTS: ${{ matrix.mode == 'ts' && 'ts' || 'nts' }}
+          debug: ${{ matrix.mode == 'debug' }}
+          fail-fast: 'true'
+      - name: Inspect actual installed files and switch extensions using PhpManager
+        shell: pwsh
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $php = Get-Php -Path C:\tools\php
+          if ($php.MajorMinorVersion -ne '8.4' -or $php.ThreadSafe -ne ($env:MODE -eq 'ts')) { throw 'Unexpected PHP build' }
+          if ($env:MODE -eq 'debug' -and !(Get-ChildItem C:\tools\php\*.pdb)) { throw 'Missing debug symbols' }
+          if ((Get-FileHash C:\tools\php\composer).Hash -ne '564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de') { throw 'Pinned Composer mismatch' }
+          php -v
+          php -r 'if (extension_loaded("gd") || !extension_loaded("zip") || !extension_loaded("pdo_mysql") || ini_get("memory_limit") !== "321M") exit(10);'
+          if ($LASTEXITCODE) { throw 'Unexpected configuration' }
+          Enable-PhpExtension -Path C:\tools\php -Extension gd
+          php -r 'if (!extension_loaded("gd")) exit(11);'
+          if ($LASTEXITCODE) { throw 'PhpManager could not enable gd' }
+          Disable-PhpExtension -Path C:\tools\php -Extension gd
+          php -r 'if (extension_loaded("gd")) exit(12);'
+          if ($LASTEXITCODE) { throw 'PhpManager could not disable gd' }
+          composer --version
+  prefetched-tools:
+    name: Verify PowerShell tool prefetch behavior on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test multiple simultaneous results, fallback order, checksums and implicit PIE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./src/scripts/tools/add_tools.ps1
+          . ./src/scripts/win32.generated.ps1
+          $bin_dir = (New-Item -Type Directory -Path "$env:RUNNER_TEMP\prefetched-tools").FullName
+          $php_dir = $bin_dir
+          $tick = 'OK'
+          $cross = 'FAIL'
+          $script:requests = @()
+          function Invoke-WebRequest($Uri,$UserAgent,$OutFile,[switch]$Passthru) {
+            $script:requests += $Uri
+            throw 'No network in this test'
+          }
+          function Add-ToProfile {}
+          function Add-ToolsHelper {}
+          function Get-ToolVersion {return '1.6.0'}
+          function Add-Log($mark,$name,$message) { Write-Host $mark $name $message }
+          $a='https://example.test/latest/Tool.phar'
+          $b='https://example.test/latest/tool.phar'
+          $failed='https://example.test/latest/unavailable.phar'
+          $first=[byte[]](70,71,72)
+          $second=[byte[]](65,66,67)
+          $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($first))
+          Receive-ToolDownload $a ([Threading.Tasks.Task]::FromResult($first))
+          Receive-ToolDownload $b ([Threading.Tasks.Task]::FromResult($second))
+          Receive-ToolDownload $failed ([Threading.Tasks.Task]::FromException([Exception]::new('HTTP failure')))
+          if ($prefetched_tools.Count -ne 2) {throw 'Wrong number of results'}
+          Add-Tool $a alpha -Checksum "sha256:$hash"
+          if ($requests.Count -or (Get-FileHash "$bin_dir\alpha").Hash -ne $hash -or $prefetched_tools.Count -ne 1) { throw 'First download' }
+          Add-Tool "$failed,$b" beta
+          if ($requests.Count -ne 1 -or $requests[0] -ne $failed -or (Get-Content "$bin_dir\beta" -Raw) -cne 'ABC') {throw 'Wrong fallback or bytes'}
+          Receive-ToolDownload $a ([Threading.Tasks.Task]::FromResult($second))
+          Add-Tool $a alpha -Checksum "sha256:$hash"
+          if ((Get-FileHash "$bin_dir\alpha").Hash -ne $hash -or $prefetched_tools.Count) { throw 'Bad checksum not rejected' }
+          $pie_url=$b
+          $pie_client=[Net.Http.HttpClient]::new()
+          $pie_download=[Threading.Tasks.Task]::FromResult($second)
+          Add-ImplicitPie
+          if ($requests.Count -ne 1 -or !$pie_path -or (Get-Content $pie_path -Raw) -cne 'ABC' -or $prefetched_tools.Count) {throw 'Implicit PIE failed'}
+  self-hosted-layout:
+    name: Self-hosted paths and cached fallback on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run the self-hosted setup and exercise the archive probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item Env:ImageOS,Env:ImageVersion,Env:RUNNER -ErrorAction SilentlyContinue
+          $env:RUNNER_ENVIRONMENT = 'self-hosted'
+          $env:PATH = (($env:PATH.Split(';') | Where-Object { $_ -and $_ -notlike 'C:\tools\php*' }) -join ';') + ';'
+          $env:fail_fast = 'true'
+          $global:installers = [Collections.Generic.HashSet[string]]::new()
+          # Ignore dot-sourced definitions and record each installer once across
+          # PowerShell's begin, process and end blocks.
+          $bp = Set-PSBreakpoint -Command Install-PhpArchive,Install-Php,Install-PhpFromUrl -Action {
+            $cmd = (Get-PSCallStack)[1].Command
+            if ($cmd -in 'Install-PhpArchive','Install-Php','Install-PhpFromUrl') { [void]$global:installers.Add($cmd) }
+          }
+          . ./src/scripts/win32.ps1 '8.4' production
+          Write-Host "Installers on direct path $($installers -join ', ')"
+          if (!$installers.SetEquals([string[]]@('Install-PhpArchive'))) { throw 'Unexpected installer on direct path' }
+          if ($php_dir -ne 'C:\tools\php8.4' -or $bin_dir -ne 'C:\tools\bin') { throw 'Unexpected directories' }
+          if ((Get-Command Get-Php).ModuleName -ne 'PhpManager') { throw 'PhpManager unavailable' }
+          $php = Get-Php -Path $php_dir
+          if ($php.MajorMinorVersion -ne '8.4' -or $php.ThreadSafe -or $php.Architecture -ne 'x64') { throw 'Wrong PHP build' }
+          & "$php_dir\php.exe" -m
+          & "$php_dir\php.exe" -r 'if (!extension_loaded("openssl") || !extension_loaded("mbstring") || !extension_loaded("curl") || !is_file(ini_get("curl.cainfo"))) exit(1);'
+          if ($LASTEXITCODE) { throw 'PhpManager configuration missing' }
+          $asset = Get-PhpReleaseAsset -Context $context -Type php
+          $bytes = [IO.File]::ReadAllBytes("$php_dir\$asset")
+          $context.Downloads = @{ Archive = [Threading.Tasks.Task]::FromResult($bytes) }
+          $php_dir = (New-Item -Path "$env:RUNNER_TEMP\fallback" -Type Directory).FullName
+          $ext_dir = "$php_dir\ext"
+          $context.PhpDir = $php_dir
+          $context.ExtDir = $ext_dir
+          $installers.Clear()
+          $originalProbe = (Get-Command Install-PhpArchive).ScriptBlock
+          function Install-PhpArchive($Context, $Archive, $Release) {
+            try {
+              & $originalProbe $Context $Archive '0.0.0'
+            } catch {
+              $global:rejected = $_.Exception.Message
+              throw
+            }
+          }
+          Install-PhpFromCache $context
+          Remove-PSBreakpoint -Breakpoint $bp
+          Write-Host "Deliberate failure $rejected"
+          Write-Host "Installers on fallback path $($installers -join ', ')"
+          if ($rejected -notlike 'Could not run PHP 0.0.0*' -or !$installers.Contains('Install-PhpFromUrl')) { throw 'PhpManager fallback missing' }
+          $second = Get-Php -Path $php_dir
+          if ($php.FullVersion -ne $second.FullVersion) { throw 'Fallback version mismatch' }
+          foreach ($file in 'php.exe','php8.dll',$asset) {
+            if ((Get-FileHash "$php_dir\$file").Hash -ne (Get-FileHash "C:\tools\php8.4\$file").Hash) { throw "File mismatch $file" }
+          }
+          Write-Host "Direct and fallback PHP $($php.FullVersion) verified"
+  activation:
+    name: Windows DLL activation on ${{ matrix.php }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['5.3','5.4','5.5','5.6','7.0','7.1','7.2','7.3','7.4','8.0','8.1','8.2','8.3','8.4','8.5','8.6','8.7']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install and enable bundled, builtin and external extensions
+        uses: ./
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: xml, gd, curl, mbstring, xdebug, shmop
+          tools: none
+        env:
+          verbose: 'true'
+          fail-fast: 'true'
+      - name: Validate the resulting installation
+        shell: pwsh
+        run: |
+          php -v
+          php -m
+          php -r 'foreach (array("xml","gd","curl","mbstring","xdebug","shmop") as $ext) if (!extension_loaded($ext)) throw new Exception($ext);'
+          if ($LASTEXITCODE) { throw 'Missing extension' }
+      - name: Repeat using the installed PHP without the base INI
+        uses: ./
+        with:
+          php-version: pre-installed
+          ini-file: none
+          extensions: xml, gd, curl, shmop
+          tools: none
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Check the repeat installation
+        shell: pwsh
+        run: |
+          php -m
+          php -r 'if (!extension_loaded("gd") || !extension_loaded("shmop") || extension_loaded("xdebug")) exit(11);'
+          if ($LASTEXITCODE) {throw 'Incorrect repeat install'}
+  targeted:
+    name: Targeted PHP and Zend DLL lookup on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run PowerShell tests
+        shell: pwsh
+        run: |
+          node scripts/build-win32.mjs --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Import-Module Pester -MinimumVersion 5.0
+          Invoke-Pester -Path ./__tests__/win32.Tests.ps1 -CI
+      - name: Verify PHP builtins, shared DLLs and a cached Zend extension
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:fail_fast = 'true'
+          . ./src/scripts/win32.ps1 '8.4' production
+          Add-Extension xdebug
+          $ver = php -r 'echo phpversion("xdebug");'
+          if (!$ver) { throw 'Missing xdebug' }
+          $cache = "$ext_dir\xdebug-$ver"
+          Copy-Item "$ext_dir\php_xdebug.dll" $cache
+          Disable-PhpExtension -Path $php_dir -Extension xdebug
+          Remove-Item "$ext_dir\php_xdebug.dll"
+          $global:probes = [Collections.Generic.List[string]]::new()
+          function Get-PhpExtension {
+            [CmdletBinding()]param([string]$Path)
+            $global:probes.Add($Path)
+            if (![IO.File]::Exists($Path)) { throw 'Directory probe' }
+            PhpManager\Get-PhpExtension -Path $Path
+          }
+          function Install-PhpExtension { throw 'Unexpected installation' }
+          Add-Extension xml
+          Add-Extension gd
+          Add-Extension gd
+          Add-Extension xdebug stable $ver
+          Add-Extension xdebug
+          Write-Host "DLL probes: $($global:probes -join ', ')"
+          foreach ($probe in $global:probes) {
+            if ($probe -notin "$ext_dir\php_gd.dll","$ext_dir\php_xdebug.dll") { throw "Unexpected probe $probe" }
+          }
+          if ((Get-FileHash $cache).Hash -ne (Get-FileHash "$ext_dir\php_xdebug.dll").Hash) { throw 'Cached DLL mismatch' }
+          php -v
+          php -r 'foreach (["gd","xml","xdebug"] as $name) if (!extension_loaded($name)) throw new Exception($name);'
+          if ($LASTEXITCODE) { throw 'Missing expected extension' }
+          foreach ($prefix in 'extension=.*php_gd','zend_extension=.*php_xdebug') {
+            if (@(Select-String -LiteralPath "$php_dir\php.ini" -Pattern "^$prefix\.dll").Count -ne 1) { throw "Bad INI directive $prefix" }
+          }
