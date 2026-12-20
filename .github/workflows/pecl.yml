@@ -1,0 +1,89 @@
+name: Windows PECL release selection
+on: push
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+env:
+  fail-fast: 'true'
+
+jobs:
+  pecl:
+    name: ${{ matrix.action.name }} PHP ${{ matrix.test.php }} ${{ matrix.test.input }} ${{ matrix.test.mode }}
+    runs-on: ${{ matrix.test.os || 'windows-2025' }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        action:
+          - {name: main, sha: c91f2a269170e088f7ac26baf75b2ed61772ce8a}
+          - {name: develop, sha: 3d2d1e2dabe45a76758c2e83b69eec93b7bf67c4}
+        test:
+          # No newer Windows build supports PHP 7.1.
+          - {php: '7.1', input: pcov, min: stable, version: '1.0.6', os: windows-2022}
+          # Only the 0.5.x beta line supports PHP 5.x.
+          - {php: '5.3', input: msgpack, min: beta, version: '0.5.7', os: windows-2022}
+          - {php: '5.6', input: msgpack, min: beta, version: '0.5.7'}
+          - {php: '5.6', input: msgpack-beta, min: beta, version: '0.5.7', os: windows-2022}
+          # Same pin, different directory. The 8.1 binary is only in snaps.
+          - {php: '8.0', input: redis-5.3.5, pin: '5.3.5', min: stable, version: '5.3.5'}
+          - {php: '8.1', input: redis-5.3.5, pin: '5.3.5', min: snapshot, version: '5.3.5', source: snaps}
+          - {php: '8.1', input: redis-5.3.5, pin: '5.3.5', min: snapshot, version: '5.3.5', source: snaps, mode: ts, os: windows-2022}
+          # Check both boundaries of the snapshot policy with a newer beta available.
+          - {php: '8.0', input: redis, min: stable, version: '6.3.0', os: windows-2022}
+          - {php: '8.1', input: redis, min: snapshot, version: '6.4.0RC3'}
+          - {php: '8.2', input: redis, min: snapshot, version: '6.4.0RC3', os: windows-2022}
+          - {php: '8.3', input: redis, min: snapshot, version: '6.4.0RC3'}
+          - {php: '8.4', input: redis, min: snapshot, version: '6.4.0RC3', os: windows-2022}
+          - {php: '8.5', input: redis, min: stable, version: '6.3.0'}
+          # Full pins, numeric prefixes and an explicitly pinned prerelease.
+          - {php: '8.4', input: redis-6.1.0, pin: '6.1.0', min: snapshot, version: '6.1.0'}
+          - {php: '8.3', input: redis-6.1, pin: '6.1', min: snapshot, version: '6.1.0', os: windows-2022}
+          - {php: '7.4', input: msgpack-2.1.0beta1, pin: '2.1.0', min: beta, max: beta, version: '2.1.0beta1'}
+          # A state requests a minimum stability. A newer stable is also eligible.
+          - {php: '8.5', input: redis-beta, min: beta, version: '6.4.0RC3'}
+          - {php: '8.5', input: redis-alpha, min: alpha, version: '6.4.0RC3', os: windows-2022}
+          - {php: '8.5', input: redis-devel, min: devel, version: '6.4.0RC3'}
+          - {php: '8.5', input: redis-snapshot, min: snapshot, version: '6.4.0RC3', os: windows-2022}
+          - {php: '8.4', input: msgpack-beta, min: beta, version: '3.0.1'}
+          - {php: '8.5', input: xdebug-beta, min: beta}
+          - {php: '8.4', input: redis-beta, min: beta, version: '6.4.0RC3', mode: warm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: shivammathur/setup-php
+          ref: ${{ matrix.action.sha }}
+          path: action
+          persist-credentials: false
+      - name: Enable tracing of real PhpManager lookups
+        run: ./tests/trace.ps1
+      - name: Start with an older installed release
+        if: matrix.test.mode == 'warm'
+        uses: ./action
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: redis-6.1.0
+          tools: none
+      - name: Verify the installed pin before changing channels
+        if: matrix.test.mode == 'warm'
+        run: |
+          php tests/extensions.php redis=6.1.0
+          if ($LASTEXITCODE) { throw 'Initial pin failed' }
+          Clear-Content "$env:RUNNER_TEMP\pecl.log"
+      - name: Install through the public action inputs
+        uses: ./action
+        env:
+          PHPTS: ${{ matrix.test.mode == 'ts' && 'ts' || 'nts' }}
+        with:
+          php-version: ${{ matrix.test.php }}
+          extensions: ${{ matrix.test.input }}
+          tools: none
+      - name: Verify the loaded extension, stability, lookup order and ZIP
+        if: always()
+        env:
+          SPEC: ${{ toJSON(matrix.test) }}
+        run: ./tests/verify.ps1
