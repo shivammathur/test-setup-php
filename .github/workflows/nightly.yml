@@ -1,0 +1,58 @@
+name: Compare Windows nightly installers
+on: push
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: '${{ matrix.os }} ${{ matrix.arch }} ${{ matrix.mode }} sample ${{ matrix.sample }}'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        arch: [x64, x86]
+        mode: [nts, ts]
+        sample: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Time installations and compare artifacts
+        run: ./verify.ps1 ${{ matrix.arch }} ${{ matrix.mode }} ${{ matrix.sample }}
+        shell: pwsh
+  compatibility:
+    name: Test Windows PowerShell and stable PHP on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install a nightly with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = "$env:RUNNER_TEMP\Desktop PHP"
+          & ./candidate.ps1 -Architecture x64 -ThreadSafe $false -Path $dir -Version 8.7
+          & "$dir\php.exe" -v
+          if ($LASTEXITCODE -or !(Test-Path "$dir\ext\php_pcov.dll") -or !(Test-Path "$dir\ext\php_xdebug.dll")) { throw 'Desktop PHP failure' }
+      - name: Load PhpManager
+        uses: shivammathur/setup-php@1464ec6e655e6eb51e9ca37bf243d6ea82c1e212
+        with:
+          php-version: '8.6'
+          tools: none
+      - name: Test the stable default
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$env:RUNNER_TEMP\Stable PHP"
+          & ./candidate.ps1 -Architecture x64 -ThreadSafe $false -Path $dir
+          $php = Get-Php -Path $dir
+          Write-Host "Stable $($php.FullVersion) $($php.Architecture)"
+          if ($php.MajorMinorVersion -ne '8.6' -or !(Test-Path "$dir\ext\php_pcov.dll") -or !(Test-Path "$dir\ext\php_xdebug.dll")) { throw 'Stable PHP failure' }
