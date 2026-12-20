@@ -1,0 +1,66 @@
+name: Windows recovery and compatibility
+on: push
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+    working-directory: action
+
+jobs:
+  probes:
+    name: ${{ matrix.test }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        test: [self-hosted, archive, prefetch, batch, rollback, environment]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: main
+          path: action
+          persist-credentials: false
+      - name: Run Windows integration probe
+        run: ../tests/${{ matrix.test }}.ps1
+      - name: Reuse custom CLI INI and unprefixed Zend DLL
+        if: matrix.test == 'batch'
+        run: ../tests/cli-ini.ps1
+      - name: Verify profile and PHP in a separate process
+        if: matrix.test == 'self-hosted'
+        run: |
+          if ((Get-Command Get-Php).ModuleName -ne 'PhpManager') { throw 'PhpManager unavailable' }
+          if ((Get-Command php.exe).Source -ne 'C:\tools\php8.4\php.exe') { throw 'Wrong PHP on PATH' }
+          php ../tests/extensions.php gd,openssl,mbstring,curl
+      - name: Run Windows cmdlet regression tests
+        if: matrix.test == 'prefetch'
+        run: |
+          Import-Module Pester -MinimumVersion 5.0
+          Invoke-Pester -Path ./__tests__/win32.Tests.ps1 -CI
+
+  errors:
+    name: Error handling for ${{ matrix.group }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [extensions, tools, checksum, inputs, trace]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: main
+          path: action
+          persist-credentials: false
+      - name: Check the action exit code and diagnostic for every case
+        run: ../tests/errors.ps1 ${{ matrix.group }}
