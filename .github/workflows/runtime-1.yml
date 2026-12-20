@@ -1,0 +1,107 @@
+name: Runtime · paired timings 1
+defaults:
+  run:
+    shell: pwsh
+permissions:
+  contents: read
+'on': push
+jobs:
+  images-main:
+    name: main ${{ matrix.sample }} · ${{ matrix.os }} defaults and inline PHP
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-latest
+          sample: 1
+        - os: windows-latest
+          sample: 2
+        - os: windows-latest
+          sample: 3
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - id: setup
+      uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+    - name: Verify default PHP, Composer, auth and exported environment
+      env:
+        EXPECTED_TOKEN: ${{ github.token }}
+      run: |
+        ./tests/runtime.ps1 '8.6' '${{ steps.setup.outputs.php-version }}' -Defaults
+        ./tests/composer.ps1
+        if ((Get-Content C:\tools\php\php.ini-current) -ne 'production') { throw 'Wrong default template' }
+    - name: Run inline PHP
+      shell: php {0}
+      run: |
+        <?php
+        if (PHP_OS !== 'WINNT' || ini_get('display_errors')) exit(1);
+        echo 'Hello, world from PHP ', PHP_VERSION;
+  images-before:
+    name: before ${{ matrix.sample }} · ${{ matrix.os }} defaults and inline PHP
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-latest
+          sample: 1
+        - os: windows-latest
+          sample: 2
+        - os: windows-latest
+          sample: 3
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - id: setup
+      uses: shivammathur/setup-php@8674a1d47540be2eb7729d42a388bd7ed93c4314
+    - name: Verify default PHP, Composer, auth and exported environment
+      env:
+        EXPECTED_TOKEN: ${{ github.token }}
+      run: |
+        ./tests/runtime.ps1 '8.6' '${{ steps.setup.outputs.php-version }}' -Defaults
+        ./tests/composer.ps1
+        if ((Get-Content C:\tools\php\php.ini-current) -ne 'production') { throw 'Wrong default template' }
+    - name: Run inline PHP
+      shell: php {0}
+      run: |
+        <?php
+        if (PHP_OS !== 'WINNT' || ini_get('display_errors')) exit(1);
+        echo 'Hello, world from PHP ', PHP_VERSION;
+  images-fixed:
+    name: fixed ${{ matrix.sample }} · ${{ matrix.os }} defaults and inline PHP
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: windows-latest
+          sample: 1
+        - os: windows-latest
+          sample: 2
+        - os: windows-latest
+          sample: 3
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - id: setup
+      uses: shivammathur/setup-php@18baa4869b228647bcd64a759994acbf82e451fb
+    - name: Verify default PHP, Composer, auth and exported environment
+      env:
+        EXPECTED_TOKEN: ${{ github.token }}
+      run: |
+        ./tests/runtime.ps1 '8.6' '${{ steps.setup.outputs.php-version }}' -Defaults
+        ./tests/composer.ps1
+        if ((Get-Content C:\tools\php\php.ini-current) -ne 'production') { throw 'Wrong default template' }
+    - name: Run inline PHP
+      shell: php {0}
+      run: |
+        <?php
+        if (PHP_OS !== 'WINNT' || ini_get('display_errors')) exit(1);
+        echo 'Hello, world from PHP ', PHP_VERSION;

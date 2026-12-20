@@ -1,0 +1,202 @@
+name: Windows extensions
+on: push
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+env:
+  fail-fast: 'true'
+
+jobs:
+  activation:
+    name: PHP ${{ matrix.php }} with ${{ matrix.extensions }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {php: '8.4', extensions: 'xml, gd, opcache, gd, intl, zip, fileinfo, sqlite, mysql, pdo_mysql', expect: 'xml,gd,opcache,intl,zip,fileinfo,sqlite3,mysqli,mysqlnd,pdo_mysql'}
+          - {php: '5.6', extensions: 'mysql, sqlite', expect: 'mysql,mysqli,mysqlnd,sqlite3'}
+          - {php: '8.4', extensions: 'mbstring, none, gd', expect: 'mbstring,gd,xml,:curl,:openssl,:opcache'}
+          - {php: '8.4', extensions: none, expect: 'xml,:mbstring,:curl,:openssl,:opcache'}
+          - {php: '8.4', extensions: 'exif, :mbstring, :opcache', expect: ':exif,:mbstring,:opcache,curl'}
+          - {php: '8.4', extensions: 'gd, :gd, zip, :zip', expect: ':gd,:zip'}
+          - {php: '8.4', extensions: 'intl, redis, gd, imagick, xml', expect: 'intl,redis,gd,imagick,xml'}
+          - {php: '8.5', extensions: xdebug-beta, expect: xdebug}
+          - {php: '8.4', extensions: xdebug-alpha, expect: xdebug}
+          - {php: '8.4', extensions: xdebug-devel, expect: xdebug}
+          - {php: '8.4', extensions: xdebug-snapshot, expect: xdebug}
+          - {php: '8.4', extensions: 'gd, xdebug-3.5.3, zip, gd', expect: 'gd,xdebug=3.5.3,zip'}
+          - {php: '8.3', extensions: 'blackfire, :xdebug', expect: 'blackfire,:xdebug', tools: blackfire}
+          - {php: '8.3', extensions: couchbase, expect: couchbase}
+          - {php: '8.3', extensions: 'ibm_db2, pdo_ibm', expect: 'ibm_db2,pdo_ibm'}
+          - {php: '8.3', extensions: ioncube, expect: 'ionCube Loader'}
+          - {php: '8.3', extensions: 'oci8, pdo_oci', expect: 'oci8,pdo_oci'}
+          - {php: '8.3', extensions: pdo_firebird, expect: pdo_firebird}
+          - {php: '8.3', extensions: pecl_http, expect: 'http,raphf'}
+          - {php: '7.3', extensions: phalcon3, expect: 'phalcon=3'}
+          - {php: '7.4', extensions: phalcon4, expect: 'phalcon=4,psr'}
+          - {php: '8.3', extensions: phalcon5, expect: 'phalcon=5'}
+          - {php: '8.3', extensions: zephir_parser, expect: zephir_parser}
+          - {php: '8.3', extensions: 'sqlsrv, pdo_sqlsrv', expect: 'sqlsrv,pdo_sqlsrv'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@18baa4869b228647bcd64a759994acbf82e451fb
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          tools: ${{ matrix.tools || 'none' }}
+          coverage: ${{ matrix.tools == 'blackfire' && 'none' || '' }}
+      - name: Inspect loaded modules and versions from a new process
+        run: |
+          php --ini
+          php tests/extensions.php '${{ matrix.expect }}'
+          if ($LASTEXITCODE) { throw 'Unexpected extension state' }
+          if ('${{ matrix.tools }}' -eq 'blackfire') { blackfire version }
+
+  coverage:
+    name: PHP ${{ matrix.php }} coverage ${{ matrix.driver }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {php: '7.2', driver: xdebug2}
+          - {php: '7.3', driver: xdebug2}
+          - {php: '7.4', driver: xdebug2}
+          - {php: '7.1', driver: pcov, ini: pcov.directory=api}
+          - {php: '8.5', driver: pcov, extensions: xdebug, ini: pcov.directory=api}
+          - {php: '8.5', driver: xdebug, extensions: pcov, ini: 'xdebug.mode="develop,coverage"'}
+          - {php: '8.7', driver: xdebug, ini: 'xdebug.mode="develop,coverage", post_max_size=256M, max_execution_time=180', extensions: mbstring, tools: 'php-cs-fixer, phpunit'}
+          - {php: '8.7', driver: pcov, ini: pcov.directory=api}
+          - {php: '8.5', driver: none, extensions: 'xdebug, pcov', ini: 'opcache.enable_cli=1, opcache.jit=tracing, opcache.jit_buffer_size=64M'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@18baa4869b228647bcd64a759994acbf82e451fb
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.extensions }}
+          coverage: ${{ matrix.driver }}
+          ini-values: ${{ matrix.ini }}
+          tools: ${{ matrix.tools || 'none' }}
+      - name: Measure a real line or verify JIT activation
+        working-directory: tests
+        run: php coverage.php '${{ matrix.driver }}'
+
+  cache:
+    name: Cache, restore and reuse a PECL DLL
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: shivammathur/cache-extensions@e8b53ea3726566b5b79257e5f6e518d21e101e8e
+        with:
+          php-version: '8.4'
+          extensions: redis
+          key: windows-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: shivammathur/setup-php@18baa4869b228647bcd64a759994acbf82e451fb
+        with: &redis
+          php-version: '8.4'
+          extensions: redis
+          tools: none
+      - run: |
+          php tests/extensions.php redis
+          if ($LASTEXITCODE) { throw 'Missing Redis' }
+          (Get-FileHash C:\tools\php\ext\php_redis.dll).Hash | Set-Content redis.txt
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.cache.outputs.dir }}
+          key: ${{ steps.cache.outputs.key }}
+      - run: |
+          Disable-PhpExtension -Path C:\tools\php -Extension redis
+          Remove-Item C:\tools\php\ext\php_redis.dll
+          php tests/extensions.php :redis
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.cache.outputs.dir }}
+          key: ${{ steps.cache.outputs.key }}
+          fail-on-cache-miss: true
+      - run: |
+          if ((Get-FileHash C:\tools\php\ext\php_redis.dll).Hash -ne (Get-Content redis.txt)) { throw 'Cache restore failed' }
+          (Get-Item C:\tools\php\ext\php_redis.dll).LastWriteTimeUtc = [datetime]'2001-01-01'
+      - uses: shivammathur/setup-php@18baa4869b228647bcd64a759994acbf82e451fb
+        with: *redis
+        env:
+          update: 'false'
+      - run: |
+          if ((Get-Item C:\tools\php\ext\php_redis.dll).LastWriteTimeUtc.Year -ne 2001) { throw 'Replaced cached DLL' }
+          php tests/extensions.php redis
+
+  legacy-pcov:
+    name: PCOV with PHPUnit 7
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@18baa4869b228647bcd64a759994acbf82e451fb
+        with:
+          php-version: '7.4'
+          coverage: pcov
+          ini-values: pcov.directory=tests/api
+          extensions: zip
+          tools: composer:2.2
+      - run: |
+          composer require phpunit/phpunit:^7.5 pcov/clobber --prefer-dist
+          if ($LASTEXITCODE) { throw 'Legacy PHPUnit installation failed' }
+          ./vendor/bin/pcov.bat clobber
+          if ($LASTEXITCODE) { throw 'PCOV adaptation failed' }
+          ./vendor/bin/phpunit.bat --whitelist tests/api --coverage-clover clover.xml tests/AnswerTest.php
+          if ($LASTEXITCODE) { throw 'PHPUnit 7 failed' }
+          $report = [xml](Get-Content clover.xml -Raw)
+          if (!$report.SelectSingleNode('//line[@num="3" and @count>0]')) { throw 'Missing covered line' }
+
+  projects:
+    name: ${{ matrix.project }} README configuration
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {project: CakePHP, extensions: 'mbstring, intl, pdo_sqlite, pdo_mysql', coverage: pcov}
+          - {project: CodeIgniter, extensions: 'mbstring, intl, curl, dom, sqlite3, pdo_sqlite'}
+          - {project: Laminas, php: '8.3'}
+          - {project: Laravel, extensions: 'mbstring, dom, fileinfo'}
+          - {project: Lumen, extensions: 'mbstring, dom, fileinfo, mysql', expect: 'mbstring,dom,fileinfo,mysqli,mysqlnd'}
+          - {project: Slim, extensions: 'mbstring, simplexml, dom'}
+          - {project: Symfony, extensions: 'mbstring, xml, ctype, iconv, intl, pdo_sqlite, zip'}
+          - {project: Yii3, extensions: 'fileinfo, intl', coverage: none, ini: "date.timezone='UTC', register_argc_argv=On"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@18baa4869b228647bcd64a759994acbf82e451fb
+        with:
+          php-version: ${{ matrix.php || '8.4' }}
+          extensions: ${{ matrix.extensions }}
+          coverage: ${{ matrix.coverage || 'xdebug' }}
+          ini-values: ${{ matrix.ini }}
+      - run: |
+          php tests/extensions.php '${{ matrix.expect || matrix.extensions }}' '${{ matrix.coverage == 'none' && ':pcov,:xdebug' || matrix.coverage || 'xdebug' }}'
+          if ($LASTEXITCODE) { throw 'Wrong project configuration' }
+          if ('${{ matrix.project }}' -eq 'Yii3') {
+            php -r 'if (ini_get("register_argc_argv") !== "1" || date_default_timezone_get() !== "UTC") exit(1);'
+            if ($LASTEXITCODE) { throw 'Yii3 INI mismatch' }
+          }
+          if ('${{ matrix.extensions }}' -match 'pdo_sqlite') {
+            php -r 'if ((new PDO("sqlite::memory:"))->query("SELECT 42")->fetchColumn() != 42) exit(1);'
+            if ($LASTEXITCODE) { throw 'SQLite query failed' }
+          }
+          composer --version

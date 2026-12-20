@@ -1,0 +1,56 @@
+name: Verify single DLL activation
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: ${{ matrix.version.name }} ${{ matrix.case.extension }} ${{ matrix.sample }}
+    runs-on: ${{ matrix.case.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+        - name: fixed
+          sha: 18baa4869b228647bcd64a759994acbf82e451fb
+        case:
+        - os: windows-2025
+          php: '8.4'
+          extension: redis
+          expect: redis
+        - os: windows-2022
+          php: '7.3'
+          extension: phalcon3
+          expect: phalcon=3
+        sample:
+        - 1
+        - 2
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        repository: shivammathur/setup-php
+        ref: ${{ matrix.version.sha }}
+        path: action
+        persist-credentials: false
+    - name: Time the exact PhpManager release and action on this runner
+      shell: pwsh
+      run: |
+        $zip = "$env:RUNNER_TEMP\PhpManager.zip"
+        Invoke-WebRequest -Uri https://github.com/mlocati/powershell-phpmanager/releases/download/1.36.2/PhpManager.zip -OutFile $zip
+        ./tests/instrument.ps1 -Zip $zip -Dir C:\tools\php
+    - name: Profile the extension installation
+      uses: ./action
+      with:
+        php-version: ${{ matrix.case.php }}
+        extensions: ${{ matrix.case.extension }}
+        tools: none
+      env:
+        fail-fast: 'true'
+    - name: Check actual loaded modules
+      shell: pwsh
+      run: |
+        php tests/extensions.php '${{ matrix.case.expect }}'
+        if ($LASTEXITCODE) { throw 'Missing module' }
+'on': push
