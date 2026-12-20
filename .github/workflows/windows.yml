@@ -1,0 +1,261 @@
+name: Windows runtime
+on: push
+defaults:
+  run:
+    shell: pwsh
+permissions:
+  contents: read
+
+jobs:
+  series:
+    name: PHP ${{ matrix.php }} install and reuse
+    runs-on: windows-2022
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['5.3','5.4','5.5','5.6','7.0','7.1','7.2','7.3','7.4','8.0','8.1','8.2','8.3','8.4','8.5','8.6','8.7']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Isolate Composer supplied by the runner image
+        run: |
+          foreach ($item in 'composer','composer.phar','composer.bat') {
+            if (Test-Path "C:\tools\php\$item") { Rename-Item "C:\tools\php\$item" "$item.image" }
+          }
+      - id: install
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: xml, gd, curl, mbstring, xdebug, shmop, gd
+          tools: none
+        env:
+          fail-fast: 'true'
+      - name: Verify PHP, builtins, shared and Zend extensions
+        run: |
+          ./tests/runtime.ps1 '${{ matrix.php }}' '${{ steps.install.outputs.php-version }}'
+          php tests/extensions.php xml,gd,curl,mbstring,xdebug,shmop,openssl
+          if ($LASTEXITCODE) { throw 'Missing requested extension' }
+          if (Test-Path C:\tools\php\composer.bat) { throw 'tools none installed Composer' }
+          (Get-FileHash (Get-Command php.exe).Source).Hash | Set-Content before.txt
+      - id: reuse
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: pre-installed
+          ini-file: none
+          extensions: xml, gd, curl, shmop
+          tools: none
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Verify the same binary and a reset configuration
+        run: |
+          if ((Get-FileHash (Get-Command php.exe).Source).Hash -ne (Get-Content before.txt)) { throw 'Changed PHP' }
+          if ('${{ steps.install.outputs.php-version }}' -ne '${{ steps.reuse.outputs.php-version }}') { throw 'Changed output' }
+          if ((Get-Content C:\tools\php\php.ini-current) -ne 'none') { throw 'Wrong template' }
+          php tests/extensions.php xml,gd,curl,shmop,:xdebug
+
+  images:
+    name: ${{ matrix.os }} defaults and inline PHP
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest, windows-2025, windows-2025-vs2026, windows-11-arm, windows-11-vs2026-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: setup
+        uses: shivammathur/setup-php@develop
+      - name: Verify default PHP, Composer, auth and exported environment
+        env:
+          EXPECTED_TOKEN: ${{ github.token }}
+        run: |
+          ./tests/runtime.ps1 '8.6' '${{ steps.setup.outputs.php-version }}' -Defaults
+          ./tests/composer.ps1
+          if ((Get-Content C:\tools\php\php.ini-current) -ne 'production') { throw 'Wrong default template' }
+      - name: Run inline PHP
+        shell: php {0}
+        run: |
+          <?php
+          if (PHP_OS !== 'WINNT' || ini_get('display_errors')) exit(1);
+          echo 'Hello, world from PHP ', PHP_VERSION;
+
+  selection:
+    name: Version from ${{ matrix.source }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {source: explicit, input: '8.2', expected: '8.2'}
+          - {source: asdf, file: .tool-versions, expected: '8.1'}
+          - {source: .php-version, expected: '8.3'}
+          - {source: composer.lock, expected: '8.4'}
+          - {source: composer.json, expected: '8.5'}
+          - {source: lowest, input: lowest, expected: '8.1', verbose: 'true'}
+          - {source: highest, input: highest, expected: '8.6', verbose: v}
+          - {source: latest, input: latest, expected: '8.6', verbose: vv}
+          - {source: nightly, input: nightly, expected: '8.7'}
+          - {source: master, input: master, expected: '8.7', phpts: ts}
+          - {source: 5.x, input: 5.x, expected: '5.6'}
+          - {source: 7.x, input: 7.x, expected: '7.4'}
+          - {source: 8.x, input: 8.x, expected: '8.6', verbose: vvv}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Create conflicting inputs to test precedence
+        run: |
+          New-Item -Type Directory app
+          Set-Content app/composer.json '{"config":{"platform":{"php":"8.5.0"}}}'
+          if ('${{ matrix.source }}' -ne 'composer.json') {
+            Set-Content app/composer.lock '{"platform-overrides":{"php":"8.4.1"}}'
+          }
+          if ('${{ matrix.source }}' -notlike 'composer.*') { Set-Content .php-version '8.3' }
+          Set-Content .tool-versions @('nodejs 24.1.0','php 8.1.10 # pinned')
+      - id: setup
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.input }}
+          php-version-file: ${{ matrix.file }}
+          tools: none
+        env:
+          COMPOSER_PROJECT_DIR: app
+          phpts: ${{ matrix.phpts || 'nts' }}
+          verbose: ${{ matrix.verbose || 'false' }}
+      - run: ./tests/runtime.ps1 '${{ matrix.expected }}' '${{ steps.setup.outputs.php-version }}' '${{ matrix.phpts || 'nts' }}'
+
+  builds:
+    name: ${{ matrix.php }} ${{ matrix.mode }} with PhpManager
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {php: '8.4', mode: ts}
+          - {php: '8.4', mode: zts}
+          - {php: '8.4', mode: nts}
+          - {php: '8.4', mode: debug}
+          - {php: '5.6', mode: debug}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: setup
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php }}
+          ini-file: development
+          ini-values: memory_limit=321M, post_max_size=256M, max_execution_time=180
+          extensions: gd, :gd, pdo_mysql
+          tools: none
+        env:
+          phpts: ${{ matrix.mode == 'debug' && 'nts' || matrix.mode }}
+          debug: ${{ matrix.mode == 'debug' }}
+          fail-fast: 'true'
+      - name: Verify symbols, INI overrides and PhpManager interoperability
+        run: |
+          $mode = '${{ matrix.mode }}'
+          ./tests/runtime.ps1 '${{ matrix.php }}' '${{ steps.setup.outputs.php-version }}' $mode -Symbols:($mode -eq 'debug')
+          php -r 'if (!ini_get("display_errors") || ini_get("memory_limit") !== "321M" || ini_get("post_max_size") !== "256M" || parse_ini_file(php_ini_loaded_file(), false, INI_SCANNER_RAW)["max_execution_time"] !== "180") exit(1);'
+          if ($LASTEXITCODE) { throw 'Wrong development INI or overrides' }
+          php tests/extensions.php :gd,pdo_mysql
+          if ($LASTEXITCODE) { throw 'Wrong extension state' }
+          Enable-PhpExtension -Path C:\tools\php -Extension gd
+          php tests/extensions.php gd
+          if ($LASTEXITCODE) { throw 'PhpManager enable failed' }
+          Disable-PhpExtension -Path C:\tools\php -Extension gd
+          php tests/extensions.php :gd
+
+  switch:
+    name: Switch builds and replace an obsolete OPcache DLL
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      fail-fast: 'true'
+      update: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: first
+        uses: shivammathur/setup-php@develop
+        with: &build
+          php-version: '8.4'
+          tools: none
+          extensions: gd, opcache
+        env:
+          phpts: ts
+      - run: ./tests/runtime.ps1 '8.4' '${{ steps.first.outputs.php-version }}' ts
+      - id: second
+        uses: shivammathur/setup-php@develop
+        with: *build
+        env:
+          phpts: nts
+      - run: |
+          ./tests/runtime.ps1 '8.4' '${{ steps.second.outputs.php-version }}' nts
+          php tests/extensions.php gd,opcache
+          if ($LASTEXITCODE -or !(Test-Path C:\tools\php\ext\php_opcache.dll)) { throw 'Shared OPcache missing' }
+      - id: third
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: '8.6'
+          extensions: gd, opcache
+          tools: none
+      - run: |
+          ./tests/runtime.ps1 '8.6' '${{ steps.third.outputs.php-version }}' -Defaults
+          if (Test-Path C:\tools\php\ext\php_opcache.dll) { throw 'Stale shared OPcache retained' }
+          php -r 'if (ini_get("opcache.jit") !== "1235" || ini_get("opcache.jit_buffer_size") !== "256M") exit(1);'
+          if ($LASTEXITCODE) { throw 'Wrong default JIT configuration' }
+          php tests/extensions.php gd,opcache
+
+  patch:
+    name: Reuse and patch ${{ matrix.arch }} by ${{ matrix.request }}
+    runs-on: windows-2022
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        request: ['8.4', pre-installed]
+        arch: [x64, x86]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Stage a previous official patch and local configuration
+        run: ./tests/seed.ps1 '${{ matrix.arch }}'
+      - id: reuse
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.request }}
+          tools: none
+        env:
+          update: 'false'
+      - name: Confirm update opt-out
+        run: |
+          ./tests/runtime.ps1 '8.4' '${{ steps.reuse.outputs.php-version }}' -Architecture '${{ matrix.arch }}'
+          if ('${{ steps.reuse.outputs.php-version }}' -ne '8.4.1') { throw 'Unexpected update' }
+      - id: patch
+        uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.request }}
+          tools: none
+          extensions: gd, intl
+        env:
+          update: ${{ matrix.request == 'pre-installed' && 'true' || '' }}
+          fail-fast: 'true'
+      - name: Verify patch, retained settings, files and DLLs
+        run: |
+          ./tests/runtime.ps1 '8.4' '${{ steps.patch.outputs.php-version }}' -Defaults -Architecture '${{ matrix.arch }}'
+          $latest = (Invoke-RestMethod 'https://downloads.php.net/~windows/releases/releases.json').'8.4'.version
+          if ('${{ steps.patch.outputs.php-version }}' -ne $latest -or [version]$latest -le [version]'8.4.1') { throw "Expected $latest" }
+          if ((Get-Content C:\tools\php\local.txt) -ne 'keep') { throw 'Lost local file' }
+          php -r 'if (ini_get("precision") !== "13") exit(1);'
+          if ($LASTEXITCODE) { throw 'Lost local INI settings' }
+          php tests/extensions.php gd,intl

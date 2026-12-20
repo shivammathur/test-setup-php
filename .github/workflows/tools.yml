@@ -1,0 +1,305 @@
+name: Windows tools and Composer
+on: push
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  cli:
+    name: ${{ matrix.tools }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {tools: 'box, churn, composer-unused', commands: 'box churn composer-unused'}
+          - {tools: 'composer-normalize, cpx', commands: 'composer-normalize cpx'}
+          - {tools: 'castor, deployer', commands: 'castor dep deployer'}
+          - {tools: 'infection, parallel-lint, phan', commands: 'infection parallel-lint phan'}
+          - {tools: 'phing, phive, phpcpd', commands: 'phing phive phpcpd'}
+          - {tools: 'php-scoper, phpmd, phpspec', commands: 'php-scoper phpmd phpspec'}
+          - {tools: 'phpdoc, phpcbf, pint', commands: 'phpdoc phpDocumentor phpcbf pint'}
+          - {tools: 'phpDocumentor, mago', commands: 'phpDocumentor mago'}
+          - {tools: 'symfony, upsun, wp', commands: 'symfony symfony-cli upsun upsun-cli wp wp-cli'}
+          - {tools: 'symfony-cli, upsun-cli, wp-cli', commands: 'symfony-cli upsun-cli wp-cli'}
+          - {tools: 'behat, codeception', commands: 'behat codecept codeception'}
+          - {tools: 'composer-dependency-analyser, name-collision-detector', commands: 'composer-dependency-analyser detect-collisions'}
+          - {tools: 'composer-require-checker, backward-compatibility-check', commands: 'composer-require-checker roave-backward-compatibility-check'}
+          - {tools: 'ecs, phinx, phplint', commands: 'ecs phinx phplint'}
+          - {tools: 'laravel-cloud, vapor', commands: 'cloud cloud-cli vapor vapor-cli'}
+          - {tools: 'cloud-cli, vapor-cli', commands: 'cloud-cli vapor-cli'}
+          - {tools: rector, commands: rector}
+          - {tools: 'phpunit, pie', extensions: none, commands: 'phpunit pie'}
+          - {tools: 'php-cs-fixer, phpunit', php: '8.7', commands: 'php-cs-fixer phpunit'}
+          - {tools: 'phpstan, pie', commands: 'phpstan pie'}
+          - {tools: 'protoc, grpc_php_plugin', commands: protoc}
+          - {tools: 'php-parallel-lint/php-parallel-lint:^1.4', commands: parallel-lint}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Provide a Castor project
+        if: contains(matrix.tools, 'castor')
+        run: |
+          Set-Content castor.php '<?php #[\Castor\Attribute\AsTask] function example() {}'
+      - uses: shivammathur/setup-php@develop
+        with:
+          php-version: ${{ matrix.php || '8.4' }}
+          tools: ${{ matrix.tools }}
+          extensions: ${{ matrix.extensions || 'fileinfo, intl, zip, sockets, sodium, gd' }}
+        env:
+          fail-fast: 'true'
+      - name: Run installed commands on PATH
+        run: ./tests/tools.ps1 '${{ matrix.commands }}'
+      - name: Verify required extensions reactivated after none
+        if: matrix.extensions == 'none'
+        run: php tests/extensions.php openssl,mbstring
+      - name: Generate gRPC client using the installed plugin
+        if: contains(matrix.tools, 'grpc_php_plugin')
+        run: |
+          $plugin = (Get-Command grpc_php_plugin.exe).Source
+          protoc "--plugin=protoc-gen-grpc=$plugin" --grpc_out=. tests/sample.proto
+          if ($LASTEXITCODE -or !(Get-ChildItem -Recurse -Filter ExampleClient.php)) { throw 'No generated client' }
+      - name: Check the requested package constraint
+        if: contains(matrix.tools, 'php-parallel-lint/')
+        run: |
+          $package = composer global show php-parallel-lint/php-parallel-lint --format=json | ConvertFrom-Json
+          if ($LASTEXITCODE -or $package.versions[0] -notmatch '^v?1\.(?:[4-9]|\d{2,})\.') { throw 'Wrong constrained package' }
+
+  legacy-plugins:
+    name: Composer v1 and ${{ matrix.tool }}
+    runs-on: windows-2022
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {tool: prestissimo, package: hirak/prestissimo, version: '0.3.10'}
+          - {tool: composer-prefetcher, package: narrowspark/automatic-composer-prefetcher, version: '0.13.1'}
+    steps:
+      - name: Supply package metadata for the retired Composer 1 index
+        run: |
+          $name = '${{ matrix.package }}'
+          $metadata = Invoke-RestMethod "https://packagist.org/packages/$name.json"
+          # Packagist also supplies display metadata such as an empty homepage, invalid in Composer 1.
+          $release = $metadata.package.versions.'${{ matrix.version }}' |
+            Select-Object name,version,type,require,autoload,extra,dist
+          if ($release.name -ne $name) { throw 'Missing package metadata' }
+          $homeDir = New-Item -Force -Type Directory "$env:APPDATA\Composer"
+          @{repositories = @(@{type='package'; package=$release}, @{ 'packagist.org' = $false })} |
+            ConvertTo-Json -Depth 20 | Set-Content "$homeDir\composer.json"
+      - uses: shivammathur/setup-php@develop
+        with:
+          php-version: '7.4'
+          tools: composer:v1, ${{ matrix.tool }}
+        env:
+          fail-fast: 'true'
+      - run: |
+          $file = "$env:APPDATA\Composer\vendor\${{ matrix.package }}\composer.json"
+          if ((Get-Content $file -Raw | ConvertFrom-Json).name -ne '${{ matrix.package }}') { throw 'Plugin not installed' }
+          composer global show ${{ matrix.package }} --no-plugins
+
+  channels:
+    name: Composer ${{ matrix.channel }}
+    runs-on: windows-2022
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {channel: v1, match: '1\.'}
+          - {channel: v2, match: '2\.'}
+          - {channel: preview, match: '\d+\.'}
+          - {channel: snapshot, match: '(\S*dev|[a-f0-9]{7,})'}
+          - {channel: '2.11', match: '2\.11\.'}
+          - {channel: '2.11.4', match: '2\.11\.4\b'}
+          - {channel: '2.10.0-RC1', match: '2\.10\.0-RC1\b'}
+    steps:
+      - uses: shivammathur/setup-php@develop
+        with:
+          php-version: '8.4'
+          tools: composer:${{ matrix.channel }}
+      - run: |
+          $version = composer --version --no-ansi
+          if ($LASTEXITCODE -or "$version" -notmatch 'Composer version ${{ matrix.match }}') { throw "Wrong release $version" }
+          Write-Host $version
+
+  versions:
+    name: PHPUnit ${{ matrix.constraint }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        constraint: ['11','11.x','11.5','11.5.x','11.5.0']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@develop
+        with:
+          php-version: '8.4'
+          tools: phpunit:${{ matrix.constraint }}
+        env:
+          fail-fast: 'true'
+      - run: |
+          $version = phpunit --version
+          if ($LASTEXITCODE -or "$version" -notmatch 'PHPUnit (\d+\.\d+\.\d+)') { throw 'Missing PHPUnit version' }
+          $actual = $Matches[1]
+          $prefix = '${{ matrix.constraint }}' -replace '\.x$',''
+          if (!"$actual.".StartsWith("$prefix.")) { throw "Expected $prefix, got $actual" }
+          if ($prefix.Split('.').Count -lt 3) {
+            $index = Invoke-RestMethod https://repo.packagist.org/p2/phpunit/phpunit.json
+            $latest = $index.packages.'phpunit/phpunit'.version |
+              Where-Object { $_ -match '^\d+\.\d+\.\d+$' -and $_.StartsWith("$prefix.") } |
+              Sort-Object { [version]$_ } -Descending | Select-Object -First 1
+            if ($actual -ne $latest) { throw "Expected latest matching patch $latest, got $actual" }
+          }
+          phpunit tests/AnswerTest.php
+
+  checksums:
+    name: Composer ${{ matrix.algorithm }} on download and cache hit
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - algorithm: sha256
+            digest: 59b2c50e10cafa0d8efc19ede9a326d782f096c674a26baf98cf042ce23de890
+          - algorithm: sha512
+            digest: 9a288248bcb8525dfbeaa201ff5a8b8aca428b840c327bf6ff7fc697120173b0a511a1c1fe190aaaf8258fe163a40e07c976968d69fb40d8a72d4b3ad8cc1a01
+    steps:
+      - uses: shivammathur/setup-php@develop
+        with: &pin
+          php-version: '8.4'
+          tools: composer:2.9.8@${{ matrix.algorithm }}:${{ matrix.digest }}
+      - name: Verify the downloaded PHAR and corrupt only its temporary cache
+        run: |
+          $digest = '${{ matrix.digest }}'
+          if ((Get-FileHash C:\tools\php\composer -Algorithm '${{ matrix.algorithm }}').Hash -ne $digest) { throw 'Bad PHAR' }
+          $cache = @(Get-ChildItem "$env:TEMP\composer-*" -File | Where-Object {
+            (Get-FileHash $_ -Algorithm '${{ matrix.algorithm }}').Hash -eq $digest
+          })
+          if ($cache.Count -ne 1) { throw 'No unique tool cache entry' }
+          $cache[0].FullName | Set-Content cached.txt
+          Set-Content $cache[0].FullName 'corrupt'
+      - id: rejected
+        continue-on-error: true
+        uses: shivammathur/setup-php@develop
+        with: *pin
+      - name: Check invalidation and preservation of working Composer
+        run: |
+          if ('${{ steps.rejected.outcome }}' -ne 'failure' -or (Test-Path (Get-Content cached.txt))) { throw 'Invalid cache accepted' }
+          if ((Get-FileHash C:\tools\php\composer -Algorithm '${{ matrix.algorithm }}').Hash -ne '${{ matrix.digest }}') { throw 'Working tool overwritten' }
+          composer --version
+
+  config:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@develop
+        with:
+          php-version: '8.4'
+          github-token: fixturetoken
+        env:
+          PACKAGIST_TOKEN: fixture
+          COMPOSER_PROCESS_TIMEOUT: 300
+          COMPOSER_ALLOW_PLUGINS: composer/installers, composer/satis
+          COMPOSER_AUTH_JSON: '{"http-basic":{"example.invalid":{"username":"e2e","password":"sample"}}}'
+      - run: ./tests/composer.ps1 -Timeout 300 -Custom
+        env:
+          EXPECTED_TOKEN: fixturetoken
+
+  packages:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@develop
+        with:
+          php-version: '8.4'
+          tools: flex, phpunit-bridge, phpunit-polyfills
+        env:
+          fail-fast: 'true'
+      - name: Check global packages, plugin auto-allowlist and launcher
+        run: |
+          $homeDir = "$env:APPDATA\Composer"
+          $plugins = (Get-Content "$homeDir\composer.json" -Raw | ConvertFrom-Json).config.'allow-plugins'
+          if (!$plugins.'symfony/flex') { throw 'Flex was not allowlisted' }
+          foreach ($lib in 'symfony/flex','symfony/phpunit-bridge','yoast/phpunit-polyfills') {
+            if (!(Test-Path "$homeDir\vendor\$lib\composer.json")) { throw "Missing $lib" }
+          }
+          Get-Command simple-phpunit
+      - name: Save a real dependency in Composer's file cache
+        id: dependencies
+        run: |
+          Set-Content composer.json '{"require":{"psr/log":"^3.0"}}'
+          composer install --prefer-dist
+          if ($LASTEXITCODE) { throw 'Install failed' }
+          $dir = composer config cache-files-dir
+          "dir=$dir" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.dependencies.outputs.dir }}
+          key: composer-${{ github.run_id }}-${{ github.run_attempt }}-${{ hashFiles('composer.lock') }}
+      - run: |
+          Remove-Item vendor -Recurse -Force
+          Remove-Item (Join-Path (composer config cache-files-dir) 'psr/log') -Recurse -Force
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.dependencies.outputs.dir }}
+          key: composer-${{ github.run_id }}-${{ github.run_attempt }}-${{ hashFiles('composer.lock') }}
+          fail-on-cache-miss: true
+      - name: Reinstall offline from the restored cache
+        env:
+          COMPOSER_DISABLE_NETWORK: '1'
+        run: |
+          composer install --prefer-dist
+          if ($LASTEXITCODE) { throw 'Offline installation failed' }
+          php -r 'require "vendor/autoload.php"; new Psr\Log\NullLogger();'
+
+  reports:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@develop
+        with:
+          php-version: '8.4'
+          extensions: fileinfo, zip
+          tools: phpstan, psalm, php-cs-fixer, phpunit, phpcs, cs2pr
+        env:
+          fail-fast: 'true'
+      - name: Register PHP and PHPUnit matchers, run PHPUnit
+        run: |
+          foreach ($name in 'php','phpunit') {
+            $file = "$env:RUNNER_TOOL_CACHE\$name.json"
+            if (!(Get-Content $file -Raw | ConvertFrom-Json).problemMatcher) { throw "Invalid $file" }
+            Write-Output "::add-matcher::$file"
+          }
+          phpunit tests/AnswerTest.php
+      - name: Analyse with PHPStan and implicit PIE
+        run: |
+          php tests/extensions.php phpstan_turbo
+          if ($LASTEXITCODE) { throw 'PHPStan Turbo missing' }
+          phpstan analyse --level=5 tests/api
+      - name: Analyse with Psalm
+        run: psalm -c tests/psalm.xml --output-format=github --no-cache
+      - name: Check style and exercise Checkstyle annotations
+        run: |
+          php-cs-fixer fix --dry-run --diff --rules=@PSR12 tests/api/answer.php
+          if ($LASTEXITCODE) { throw 'PHP CS Fixer failed' }
+          $xml = phpcs -q --standard=PSR12 --report=checkstyle tests/api
+          if ($LASTEXITCODE -or "$xml" -notmatch '<checkstyle') { throw 'Missing checkstyle report' }
+          $xml | cs2pr
