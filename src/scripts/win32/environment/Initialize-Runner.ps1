@@ -1,0 +1,28 @@
+Function Initialize-Runner($Context) {
+  $env:PHPTS = if ($Context.ThreadSafe) { '' } else { '-nts' }
+  $env:GROUP = if ($env:GITHUB_ACTIONS -eq 'true') { '::group::' } else { '' }
+  $env:END_GROUP = if ($env:GITHUB_ACTIONS -eq 'true') { '::endgroup::' } else { '' }
+
+  if (!$Context.SelfHosted) {
+    if (!(Test-Path -LiteralPath $Context.Profile)) {
+      New-Item $Context.Profile -ItemType File -Force >$null
+    }
+    Add-Path -PathItem $Context.BinDir -Force
+    return
+  }
+
+  if ($env:RUNNER -eq 'github') { throw 'Runner set as github in self-hosted environment' }
+  if ($Context.Version -ne 'pre' -and [version]$Context.Version -lt [version]$Context.Config.minimumSelfHosted) {
+    throw "PHP $($Context.Version) is not supported on self-hosted runner"
+  }
+  Get-CleanPSProfile >$null 2>&1
+  foreach ($dir in $Context.BinDir, $Context.PhpDir) {
+    New-Item $dir -ItemType Directory -Force >$null
+    Add-Path -PathItem $dir
+  }
+  if (!(Get-Module -ListAvailable -Name VcRedist)) {
+    Install-Module -Name VcRedist -Force
+  }
+  setx PHPROOT $Context.PhpDir >$null
+  Add-Env -EnvName RUNNER_TOOL_CACHE -EnvValue $env:TEMP
+}
