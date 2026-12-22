@@ -1,0 +1,124 @@
+name: PHP Builder reuse
+on:
+  push:
+    branches: [test/php-builder-packaged-manifests-20261222]
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/php-builder
+          ref: 44cac7b4d482a27c7a1bab23176d97c4dd1c62c9
+          path: builder
+          persist-credentials: false
+      - name: Render the installer from published PHP archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: shivammathur/php-builder
+          PHP_LIST: '8.4 8.7'
+          GITHUB_MESSAGE: --build-all
+        run: bash render.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: render
+    name: PHP ${{ matrix.php }} / ${{ matrix.build }} ${{ matrix.flavor }} / ${{ matrix.os }}${{ matrix.issue && ' / issue-1182' || '' }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image || 'ubuntu:24.04' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.7']
+        build: [nts, zts]
+        flavor: [release, debug, asan]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - {php: '5.6', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '7.0', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '7.1', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '7.2', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '7.3', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '7.4', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '8.0', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '8.1', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '8.2', build: zts, flavor: release, os: ubuntu-24.04}
+          - {php: '8.3', build: nts, flavor: release, os: ubuntu-24.04}
+          - {php: '8.5', build: nts, flavor: release, os: ubuntu-24.04}
+          - {php: '8.6', build: nts, flavor: release, os: ubuntu-24.04}
+          - {php: '8.4', build: nts, flavor: preinstalled, os: ubuntu-24.04, image: 'shivammathur/node:resolute', issue: true}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      SERIES: ${{ matrix.php }}
+      BUILD: ${{ matrix.build }}
+      FLAVOR: ${{ matrix.flavor }}
+      ISSUE: ${{ matrix.issue || false }}
+    steps:
+      - name: Bootstrap the isolated runner
+        run: |
+          if [[ "$ISSUE" != true ]]; then
+            apt-get -o Acquire::Retries=3 update -qq
+            apt-get install -qqy --no-install-recommends sudo git curl ca-certificates binutils zstd
+          fi
+          if [[ "$FLAVOR" == asan ]]; then
+            printf '%s\n' ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 USE_ZEND_ALLOC=0 ZEND_DONT_UNLOAD_MODULES=1 >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+          path: candidate
+      - name: Package the selected runtime with its manifest
+        if: ${{ !matrix.issue && (matrix.php == '8.4' || matrix.php == '8.7') }}
+        run: bash package.sh
+      - name: Serve the candidate installer to setup-php
+        run: bash serve.sh
+      - &setup
+        name: Run setup-php
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.issue && 'xml, gd, imagick, curl, mysql, bcmath, mbstring' || '' }}
+          tools: ${{ matrix.issue && 'composer' || 'none' }}
+          coverage: none
+        env:
+          BASH_ENV: /tmp/trace-installer
+          runner: self-hosted
+          update: 'true'
+          phpts: ${{ matrix.build }}
+          debug: ${{ matrix.flavor == 'debug' }}
+          asan: ${{ matrix.flavor == 'asan' }}
+          fail-fast: 'true'
+      - name: Verify selected package and local manifest
+        run: bash verify.sh first
+      - *setup
+      - name: Check warm reuse, php-config fallback and mismatch rejection
+        run: bash verify.sh repeat
+      - name: Show installer decisions on failure
+        if: failure()
+        run: |
+          grep -E 'check_php_manifest|install local|^(\++) (get -q|extract_build|php-config --version|check_brotli_security|configure|switch_version|exit |local published|local patch|local variant|php_manifest|.*tar_file=)' /tmp/installer.trace || true
+          cat /etc/php/"$SERIES"/.php-builder-manifest || true
+          php -n -v || true
+          php-config --extension-dir || true
+          dpkg-query -W libbrotli1 libbrotli-dev || true
+          ls -l /tmp/php_*.tar.zst || true
