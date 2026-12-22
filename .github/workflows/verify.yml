@@ -1,0 +1,32 @@
+name: PHP manifest checks
+on:
+  push:
+    branches: [test/php-builder-cli-hash-20261222]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: PHP 8.4 ${{ matrix.build }} ${{ matrix.flavor }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        build: [nts, zts]
+        flavor: [release, debug, asan]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install, verify warm reuse and reject a stale CLI
+        env:
+          BUILD: ${{ matrix.build }}
+          FLAVOR: ${{ matrix.flavor }}
+          setup_php: https://setup-php.com
+          INPUT_EXTENSIONS: xml
+          INPUT_TOOLS: composer
+          ASAN_OPTIONS: detect_leaks=0
+          USE_ZEND_ALLOC: '0'
+          ZEND_DONT_UNLOAD_MODULES: '1'
+        run: bash verify.sh
