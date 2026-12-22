@@ -1,0 +1,42 @@
+name: Verify release revisions and PHP reuse
+on:
+  push:
+    branches: ['test/issue-1182-revision-check-20261222']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: PHP ${{ matrix.php }} ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    container: shivammathur/node:resolute
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6', '8.7']
+        variant: ['nts']
+        include:
+          - {php: '5.6', variant: 'zts'}
+          - {php: '7.4', variant: 'debug'}
+          - {php: '8.1', variant: 'zts debug'}
+          - {php: '8.1', variant: 'asan'}
+          - {php: '8.7', variant: 'zts asan'}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check named release and latest
+        shell: bash
+        run: bash verify.sh
+        env:
+          SERIES: ${{ matrix.php }}
+          VARIANT: ${{ matrix.variant }}
+          ASAN_OPTIONS: detect_leaks=0
+          USE_ZEND_ALLOC: '0'
+          ZEND_DONT_UNLOAD_MODULES: '1'
+          setup_php: https://setup-php.com
+          INPUT_EXTENSIONS: xml
+          INPUT_TOOLS: composer
