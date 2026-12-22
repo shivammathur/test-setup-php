@@ -1,5 +1,5 @@
 name: Jammy PHP cache compatibility
-run-name: Ubuntu 22.04 NTS with setup-php develop, 2.41.0 and 2.40.0
+run-name: Validate Jammy caches and extension sources across all three setup-php refs
 on:
   push:
 permissions:
@@ -65,7 +65,7 @@ jobs:
           extensions: mbstring, dio, inotify, mailparse, ssh2
           coverage: none
           tools: none
-      - name: Verify the cache, runtime, and Sury modules
+      - name: Verify PHP and the signed packages selected by this action
         if: '${{ !cancelled() }}'
         env:
           ACTION_VERSION: '${{ steps.develop.outputs.php-version || steps.v241.outputs.php-version || steps.v240.outputs.php-version }}'
