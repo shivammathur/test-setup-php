@@ -1,0 +1,19 @@
+name: Issue 1182 timings
+on:
+  push:
+    branches: ['test/issue-1182-live-timings-20261222']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cold:
+    uses: ./.github/workflows/issue-1182.yml
+    with:
+      state: cold
+  warm:
+    needs: cold
+    uses: ./.github/workflows/issue-1182.yml
+    with:
+      state: warm
