@@ -1,0 +1,19 @@
+name: Nightly warm cache timings for issue 1182
+on:
+  push:
+    branches: ['test/issue-1182-nightly-zstd-20261222']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: PHP ${{ matrix.php }}
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.7']
+    uses: ./.github/workflows/compare.yml
+    with:
+      php: ${{ matrix.php }}
