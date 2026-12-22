@@ -1,0 +1,75 @@
+name: Jammy PHP cache sources
+run-name: Compare default and Sury-preferred APT selection in setup-php 2.40.0
+on:
+  push:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: '${{ matrix.selection }} PHP ${{ matrix.php }} ${{ matrix.mode }} ${{ matrix.os }}'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        selection: ['default', 'prefer-sury']
+        php: ['5.6', '7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1']
+        mode: [release, debug]
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    env:
+      SERIES: ${{ matrix.php }}
+      ARCH: ${{ matrix.os == 'ubuntu-22.04-arm' && 'arm64' || 'amd64' }}
+      MODE: ${{ matrix.mode }}
+      ACTION_REF: '2.40.0'
+      SELECTION: ${{ matrix.selection }}
+      update: 'true'
+      use_builds_cache: 'true'
+      phpts: nts
+      debug: ${{ matrix.mode == 'debug' && 'true' || 'false' }}
+      fail_fast: 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Identify the runner and original PHP
+        run: |
+          . /etc/os-release
+          test "$ID-$VERSION_ID" = ubuntu-22.04
+          test "$(dpkg --print-architecture)" = "$ARCH"
+          if [ -f "/usr/bin/php$SERIES" ]; then sha256sum "/usr/bin/php$SERIES"; fi
+          if [ -e /var/lib/dpkg/status-diff ]; then sha256sum /var/lib/dpkg/status-diff; fi
+      - name: Prefer the Sury archive for requested packages on the comparison runner
+        if: matrix.selection == 'prefer-sury'
+        run: |
+          printf '%s\n' \
+            "Package: php$SERIES-dio php$SERIES-inotify php$SERIES-mailparse php$SERIES-ssh2" \
+            'Pin: release o=deb.sury.org,n=jammy' \
+            'Pin-Priority: 700' |
+            sudo tee /etc/apt/preferences.d/ubuntu-php-test
+      - name: Install using 2.40.0
+        id: v240
+        uses: shivammathur/setup-php@2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, dio, inotify, mailparse, ssh2
+          coverage: none
+          tools: none
+      - name: Verify the cache, runtime, and signed extension packages
+        if: '${{ !cancelled() }}'
+        env:
+          ACTION_VERSION: '${{ steps.v240.outputs.php-version }}'
+        run: python3 -u verify.py
+      - name: Check dependencies and PHP-FPM
+        if: '${{ !cancelled() }}'
+        run: |
+          sudo apt-get check
+          sudo service "php$SERIES-fpm" status
+      - name: Collect compatibility diagnostics
+        if: failure()
+        run: |
+          php -v || true
+          php -m || true
+          sudo dpkg --audit || true
+          apt-cache policy "php$SERIES-"{cli,common,dio,inotify,mailparse,ssh2} "setup-php-cache-$SERIES" || true
+          sudo tail -n 12 /var/log/apt/history.log | cut -c1-500 || true
