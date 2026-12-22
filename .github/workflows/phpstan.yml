@@ -1,0 +1,77 @@
+name: PHPStan Turbo release fallback
+on: push
+permissions:
+  contents: read
+jobs:
+  turbo:
+    name: ${{ matrix.os }} / PHP ${{ matrix.php }} ${{ matrix.ts }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+        php: ['8.2']
+        ts: [nts]
+        include:
+          - {os: ubuntu-24.04-arm, php: '8.3', ts: nts}
+          - {os: ubuntu-24.04, php: '8.4', ts: zts}
+          - {os: macos-latest, php: '8.3', ts: nts}
+          - {os: windows-latest, php: '8.4', ts: zts}
+    env:
+      fail-fast: 'true'
+      phpts: ${{ matrix.ts }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Install the previous version with PIE before switching
+        if: matrix.php != '8.2'
+        uses: shivammathur/setup-php@c5c4f7428235e5fb70f599d567d5d249460415f3
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan:2.4.0
+      - name: Check the previous Turbo is active
+        if: matrix.php != '8.2'
+        run: |
+          $diagnosis = phpstan diagnose --no-ansi
+          $diagnosis
+          if ($LASTEXITCODE -or !($diagnosis -match 'Turbo extension: enabled') -or !($diagnosis -match 'PHPStan version: 2\.4\.0')) {
+            throw 'Expected PHPStan 2.4.0 with active Turbo'
+          }
+      - name: Disable Packagist for PIE on this runner
+        run: |
+          $dir = if ($IsWindows) { "$env:APPDATA\Composer" } else { "$HOME/.composer" }
+          New-Item -Type Directory -Force -Path $dir | Out-Null
+          Set-Content "$dir/config.json" '{"repositories":[{"packagist.org":false}]}'
+          "COMPOSER_HOME=$dir" >> $env:GITHUB_ENV
+      - name: Install PHPStan 2.4.1 with fail-fast and no Packagist
+        uses: shivammathur/setup-php@c5c4f7428235e5fb70f599d567d5d249460415f3
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan:2.4.1
+      - name: Check loaded module and matching PHPStan Turbo version
+        run: |
+          php -v
+          php --ri phpstan_turbo
+          if ($LASTEXITCODE) { throw 'Turbo not loaded' }
+          $diagnosis = phpstan diagnose --no-ansi
+          $diagnosis
+          if ($LASTEXITCODE -or !($diagnosis -match 'PHPStan version: 2\.4\.1') -or !($diagnosis -match 'Turbo extension: enabled \(version ea2897f\)')) {
+            throw 'The expected Turbo build is not active'
+          }
+          $zts = php -r 'echo PHP_ZTS;'
+          if (($zts -eq '1') -ne ($env:phpts -eq 'zts')) { throw 'Incorrect PHP thread safety' }
+          Set-Content smoke.php '<?php function square(int $value): int { return $value * $value; }'
+          phpstan analyse --level=max --no-progress --no-ansi smoke.php
+      - name: Confirm PIE cannot resolve the release on its own
+        run: |
+          $env:PIE_WORKING_DIRECTORY = Join-Path $env:RUNNER_TEMP 'isolated-pie'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = pie download phpstan/turbo:2.4.1 --no-interaction --no-cache --no-build-tools-check --no-system-dependencies-check 2>&1
+          $code = $LASTEXITCODE
+          $result | ForEach-Object { Write-Host "$_" }
+          if (!$code -or "$result" -notmatch 'Unable to find an installable package phpstan/turbo for version 2\.4\.1') {
+            throw 'Expected a PIE package resolution failure'
+          }
+          exit 0
