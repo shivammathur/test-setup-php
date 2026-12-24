@@ -1,0 +1,82 @@
+{
+  "name": "setup-php",
+  "version": "2.41.0",
+  "private": false,
+  "description": "Setup PHP for use with GitHub Actions",
+  "type": "module",
+  "main": "lib/install.js",
+  "types": "lib/install.d.ts",
+  "directories": {
+    "lib": "lib",
+    "test": "__tests__",
+    "src": "src"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint **/src/*.ts **/__tests__/*.ts --cache --fix",
+    "format": "prettier --write **/src/*.ts **/__tests__/*.ts && git add -f __tests__/ ",
+    "format-check": "prettier --check **/src/*.ts **/__tests__/*.ts",
+    "release": "ncc build -m -o dist && git add -f dist/",
+    "typecheck": "tsc --project tsconfig.test.json --noEmit",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shivammathur/setup-php.git"
+  },
+  "keywords": [
+    "actions",
+    "php",
+    "setup"
+  ],
+  "author": "shivammathur",
+  "license": "MIT",
+  "dependencies": {
+    "@actions/exec": "^3.0.0",
+    "compare-versions": "^6.1.1"
+  },
+  "devDependencies": {
+    "@eslint/compat": "^2.1.1",
+    "@eslint/js": "^10.0.1",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/eslint-plugin": "^8.76.0",
+    "@typescript-eslint/parser": "^8.76.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "@vercel/ncc": "^0.45.1",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-import-resolver-typescript": "^4.4.6",
+    "eslint-plugin-import-x": "^4.20.3",
+    "eslint-plugin-jest": "^29.17.5",
+    "eslint-plugin-prettier": "^5.5.7",
+    "globals": "^17.15.0",
+    "jest": "^30.5.2",
+    "jest-circus": "^30.5.2",
+    "nock": "^15.0.7",
+    "prettier": "^3.10.3",
+    "simple-git-hooks": "^2.14.0",
+    "ts-jest": "^29.4.15",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
+  },
+  "overrides": {
+    "glob": "^14.0.3",
+    "minimatch": "^11.0.10"
+  },
+  "bugs": {
+    "url": "https://github.com/shivammathur/setup-php/issues"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "npm run format && npm run lint && npm run test && npm run build && npm run release"
+  },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "fsevents@2.3.3": true,
+    "simple-git-hooks@2.14.0": true,
+    "unrs-resolver@1.12.2": true
+  }
+}
