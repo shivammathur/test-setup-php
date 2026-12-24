@@ -1,0 +1,11 @@
+name: Check PHP 8.4 preinstalled reuse
+on:
+  push:
+    branches: [test/issue-1182-live-20261224]
+permissions:
+  contents: read
+jobs:
+  compare:
+    uses: ./.github/workflows/compare.yml
+    with:
+      php: '8.4'
