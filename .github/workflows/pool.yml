@@ -1,0 +1,28 @@
+name: Ephemeral Linux runners for PHP tests
+on:
+  push:
+    branches: [test/php-builder-cold-warm-20261224]
+permissions:
+  contents: read
+jobs:
+  runner:
+    name: One-job Linux runner ${{ matrix.slot }}
+    environment: runner-pool-php1182-20261224
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Serve one isolated job
+        env:
+          RUNNER_JIT_CONFIG: ${{ secrets[format('RUNNER_JIT_X64_{0}', matrix.slot)] }}
+          POOL_ARCH: x64
+          POOL_SLOT: ${{ matrix.slot }}
+          POOL_PLATFORM: linux
+          POOL_ACCEPT_SECONDS: '900'
+        run: python3 runner_pool.py serve

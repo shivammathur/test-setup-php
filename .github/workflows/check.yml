@@ -1,0 +1,56 @@
+name: PHP cold install then reuse
+on:
+  push:
+    branches: [test/php-builder-cold-warm-20261224]
+permissions:
+  contents: read
+env:
+  setup_php: https://setup-php.com
+  INPUT_EXTENSIONS: xml, gd, imagick, curl, mysql, bcmath, mbstring
+  INPUT_TOOLS: composer
+  ASAN_OPTIONS: detect_leaks=0
+  UBSAN_OPTIONS: halt_on_error=1
+  USE_ZEND_ALLOC: '0'
+  ZEND_DONT_UNLOAD_MODULES: '1'
+  DEBIAN_FRONTEND: noninteractive
+jobs:
+  self-hosted:
+    name: Self-hosted / ${{ matrix.variant }}
+    runs-on: [self-hosted, php1182-20261224-cold-warm]
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: &variants [nts, zts, nts-dbgsym, zts-dbgsym, nts-asan, zts-asan]
+    steps: &steps
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install, repeat, remove manifest and repeat
+        env:
+          ENV_NAME: ${{ github.job }}
+          VARIANT: ${{ matrix.variant }}
+        shell: bash
+        run: bash check.sh
+  github:
+    name: Hosted / ${{ matrix.os }} / ${{ matrix.variant }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+        variant: *variants
+    steps: *steps
+  container:
+    name: Container / ${{ matrix.image }} / ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04','ubuntu:24.04','ubuntu:26.04','debian:12','debian:13','shivammathur/node:jammy','shivammathur/node:noble','shivammathur/node:resolute','shivammathur/node:bookworm','shivammathur/node:trixie','node:22-bookworm']
+        variant: *variants
+    container:
+      image: ${{ matrix.image }}
+    steps: *steps
