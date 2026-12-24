@@ -1,0 +1,51 @@
+name: PHP CGI and FPM in Ubuntu 22.04 Node images
+on:
+  push:
+    branches: [test/node-cgi-fpm-jammy-20261224]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: ${{ matrix.os }} / ${{ matrix.arch }} / ${{ matrix.php }}
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [jammy]
+        arch: [amd64, arm64]
+        php: ['all', '8.2']
+    env:
+      OS: ${{ matrix.os }}
+      PLATFORM: linux/${{ matrix.arch }}
+      SERIES: ${{ matrix.php }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/node-docker
+          ref: 5c96ba4575b716590d7de51b5dcac2029205d67b
+          persist-credentials: false
+          path: image
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: c91f2a269170e088f7ac26baf75b2ed61772ce8a
+          persist-credentials: false
+          path: action
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image locally
+        run: bash build.sh
+      - name: Verify every installed PHP series after image cleanup
+        run: |
+          docker image inspect --format 'CANDIDATE {{.Id}} bytes={{.Size}}' candidate:local
+          docker run --rm -i --platform "$PLATFORM" candidate:local bash -s -- "$SERIES" "$PLATFORM" < verify.sh
+      - name: Measure setup-php 2.41.0 with PHP 8.2 in fresh containers
+        run: |
+          if [[ $SERIES == all ]]; then
+            docker pull --platform "$PLATFORM" "shivammathur/node:$OS"
+            bash bench.sh "shivammathur/node:$OS" published
+          fi
+          bash bench.sh candidate:local candidate
