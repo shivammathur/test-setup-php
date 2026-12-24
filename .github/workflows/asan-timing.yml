@@ -1,0 +1,55 @@
+name: Time self-hosted ASan installer phases
+on:
+  push:
+    branches: [test/php-builder-asan-timing-20261224]
+permissions:
+  contents: read
+env:
+  setup_php: https://setup-php.com
+  INPUT_EXTENSIONS: xml, gd, imagick, curl, mysql, bcmath, mbstring
+  INPUT_TOOLS: composer
+  ASAN_OPTIONS: detect_leaks=0
+  UBSAN_OPTIONS: halt_on_error=1
+  USE_ZEND_ALLOC: '0'
+  ZEND_DONT_UNLOAD_MODULES: '1'
+  DEBIAN_FRONTEND: noninteractive
+jobs:
+  self-hosted:
+    name: Self-hosted / ${{ matrix.variant }}
+    runs-on: [self-hosted, php1182-20261224-asan-timing]
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [nts-asan]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install, repeat, remove manifest and repeat
+        env:
+          ENV_NAME: ${{ github.job }}
+          VARIANT: ${{ matrix.variant }}
+        shell: bash
+        run: bash check.sh
+  runner:
+    name: One-job Linux runner ${{ matrix.slot }}
+    environment: runner-pool-php1182-20261224-asan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Serve one isolated job
+        env:
+          RUNNER_JIT_CONFIG: ${{ secrets[format('RUNNER_JIT_X64_{0}', matrix.slot)] }}
+          POOL_ARCH: x64
+          POOL_SLOT: ${{ matrix.slot }}
+          POOL_PLATFORM: linux
+          POOL_ACCEPT_SECONDS: '900'
+        run: python3 runner_pool.py serve
