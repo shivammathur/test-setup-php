@@ -1,0 +1,21 @@
+name: Check PHP 8.4 preinstalled reuse
+on:
+  push:
+    branches: [test/issue-1182-preinstalled-20261224]
+permissions:
+  contents: read
+jobs:
+  compare:
+    uses: ./.github/workflows/compare.yml
+    with:
+      php: '8.4'
+  variants:
+    name: Check preinstalled versions and variants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    container: shivammathur/node@sha256:185601383cc7bb93ed0f249767b5035552c794e70c0914d01121cee7336f6ec0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash variants.sh

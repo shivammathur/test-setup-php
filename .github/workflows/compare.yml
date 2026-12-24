@@ -1,0 +1,152 @@
+name: Compare releases with a shared extension cache
+on:
+  workflow_call:
+    inputs:
+      php:
+        type: string
+        required: true
+
+env:
+  PHP_VERSION: ${{ inputs.php }}
+  PHP_EXTENSIONS: xml, gd, imagick, curl, mysql, bcmath, mbstring
+  ACT: 'true'
+  COMPOSER_ALLOW_SUPERUSER: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prime:
+    name: prime
+    runs-on: ubuntu-24.04
+    container: shivammathur/node@sha256:185601383cc7bb93ed0f249767b5035552c794e70c0914d01121cee7336f6ec0
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Inspect image
+        run: |
+          cp timing.sh /tmp/issue-1182-timing.sh
+          test ! -e /etc/php/8.4/.php-builder-manifest
+          if [[ ${TEST:-} == 2.41.0-candidate || ${TEST:-} == 2.41.0-repeat ]]; then
+            cp candidate.sh /tmp/candidate.sh
+          fi
+          if [[ -x /usr/bin/php$PHP_VERSION ]]; then
+            "/usr/bin/php$PHP_VERSION" -n -r 'echo PHP_VERSION, PHP_EOL;'
+            sha256sum "/usr/bin/php$PHP_VERSION" > /tmp/preinstalled.sha256
+          fi
+      - name: Prepare environment
+        id: ext-cache
+        uses: shivammathur/cache-extensions@30ef46a0d5ab15b755ddba67f8240920d7f0e4ca
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          key: cache-v1-${{ github.run_id }}
+      - name: Cache extensions
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.ext-cache.outputs.dir }}
+          key: ${{ steps.ext-cache.outputs.key }}
+          restore-keys: ${{ steps.ext-cache.outputs.key }}
+      - name: Set up PHP 2.40.0
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: composer
+          coverage: none
+        env:
+          BASH_ENV: /tmp/issue-1182-timing.sh
+          fail-fast: 'true'
+      - name: Verify and report
+        if: always() && steps.cache.outcome == 'success'
+        env:
+          HIT: ${{ steps.cache.outputs.cache-hit }}
+          STAGE: prime
+        run: bash verify.sh
+  warm:
+    name: ${{ matrix.test }}
+    env:
+      TEST: ${{ matrix.test }}
+    needs: prime
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ['2.40.0', '2.41.0-current', '2.41.0-off', '2.41.0-candidate', '2.41.0-repeat']
+    runs-on: ubuntu-24.04
+    container: shivammathur/node@sha256:185601383cc7bb93ed0f249767b5035552c794e70c0914d01121cee7336f6ec0
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Inspect image
+        run: |
+          cp timing.sh /tmp/issue-1182-timing.sh
+          test ! -e /etc/php/8.4/.php-builder-manifest
+          if [[ ${TEST:-} == 2.41.0-candidate || ${TEST:-} == 2.41.0-repeat ]]; then
+            cp candidate.sh /tmp/candidate.sh
+          fi
+          if [[ -x /usr/bin/php$PHP_VERSION ]]; then
+            "/usr/bin/php$PHP_VERSION" -n -r 'echo PHP_VERSION, PHP_EOL;'
+            sha256sum "/usr/bin/php$PHP_VERSION" > /tmp/preinstalled.sha256
+          fi
+      - name: Prepare environment
+        id: ext-cache
+        uses: shivammathur/cache-extensions@30ef46a0d5ab15b755ddba67f8240920d7f0e4ca
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          key: cache-v1-${{ github.run_id }}
+      - name: Cache extensions
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.ext-cache.outputs.dir }}
+          key: ${{ steps.ext-cache.outputs.key }}
+          restore-keys: ${{ steps.ext-cache.outputs.key }}
+      - name: Set up PHP 2.40.0
+        if: startsWith(matrix.test, '2.40.0')
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: composer
+          coverage: none
+        env:
+          BASH_ENV: /tmp/issue-1182-timing.sh
+          fail-fast: 'true'
+      - name: Set up PHP 2.41.0
+        if: startsWith(matrix.test, '2.41.0') && matrix.test != '2.41.0-off'
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: composer
+          coverage: none
+        env:
+          BASH_ENV: /tmp/issue-1182-timing.sh
+          fail-fast: 'true'
+      - name: Set up PHP 2.41.0 off
+        if: matrix.test == '2.41.0-off'
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: composer
+          coverage: none
+        env:
+          BASH_ENV: /tmp/issue-1182-timing.sh
+          fail-fast: 'true'
+          update: 'false'
+      - name: Verify and report
+        if: always() && steps.cache.outcome == 'success'
+        env:
+          HIT: ${{ steps.cache.outputs.cache-hit }}
+          STAGE: warm
+        run: bash verify.sh
