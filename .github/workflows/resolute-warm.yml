@@ -1,0 +1,66 @@
+name: Resolute PHP 8.2 with a shared extension cache
+on:
+  push:
+    branches: [test/node-cgi-fpm-resolute-warm-20261224]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PLATFORM: linux/amd64
+      OS: resolute
+      SERIES: all
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/node-docker
+          ref: 5c96ba4575b716590d7de51b5dcac2029205d67b
+          path: image
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: eb7c497e18156a6bbabfef1d3a82760b9eda3962
+          path: old
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/setup-php
+          ref: c91f2a269170e088f7ac26baf75b2ed61772ce8a
+          path: action
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/cache-extensions
+          ref: 30ef46a0d5ab15b755ddba67f8240920d7f0e4ca
+          path: extensions
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the candidate and prime a shared local cache
+        run: |
+          mkdir snapshot
+          bash build.sh &
+          build=$!
+          docker pull shivammathur/node:resolute
+          bash bench.sh shivammathur/node:resolute prime old
+          sha256sum snapshot/*.tar
+          wait "$build"
+      - name: Compare warm setup in fresh containers
+        run: |
+          for pass in 1 2 3; do
+            echo "Sample $pass"
+            if [[ $pass == 2 ]]; then
+              bash bench.sh candidate:local candidate action
+              bash bench.sh shivammathur/node:resolute published action
+              bash bench.sh shivammathur/node:resolute baseline old
+            else
+              bash bench.sh shivammathur/node:resolute baseline old
+              bash bench.sh shivammathur/node:resolute published action
+              bash bench.sh candidate:local candidate action
+            fi
+          done
