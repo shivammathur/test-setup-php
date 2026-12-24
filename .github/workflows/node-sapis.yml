@@ -1,0 +1,63 @@
+name: PHP CGI and FPM in Node images
+on:
+  push:
+    branches: [test/node-cgi-fpm-20261224]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: ${{ matrix.os }} / ${{ matrix.arch }} / ${{ matrix.php }}
+    runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [jammy, noble, resolute, bookworm, trixie]
+        arch: [amd64, arm64, arm/v7]
+        php: ['all', '8.2']
+        exclude:
+          - os: resolute
+            arch: arm/v7
+        include:
+          - {os: resolute, arch: arm/v7, php: '8.5'}
+          - {os: resolute, arch: arm/v7, php: '8.6'}
+    env:
+      OS: ${{ matrix.os }}
+      PLATFORM: linux/${{ matrix.arch }}
+      SERIES: ${{ matrix.php }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: shivammathur/node-docker
+          ref: 5c96ba4575b716590d7de51b5dcac2029205d67b
+          persist-credentials: false
+          path: image
+      - uses: actions/checkout@v6
+        if: matrix.arch != 'arm/v7'
+        with:
+          repository: shivammathur/setup-php
+          ref: c91f2a269170e088f7ac26baf75b2ed61772ce8a
+          persist-credentials: false
+          path: action
+      - if: matrix.arch == 'arm/v7'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image locally
+        run: bash build.sh
+      - name: Verify every installed PHP series after image cleanup
+        run: |
+          docker image inspect --format 'CANDIDATE {{.Id}} bytes={{.Size}}' candidate:local
+          docker run --rm -i --platform "$PLATFORM" candidate:local bash -s -- "$SERIES" "$PLATFORM" < verify.sh
+      - name: Measure setup-php 2.41.0 with PHP 8.2 in fresh containers
+        if: matrix.arch != 'arm/v7'
+        run: |
+          if [[ $SERIES == all ]]; then
+            docker pull --platform "$PLATFORM" "shivammathur/node:$OS"
+            bash bench.sh "shivammathur/node:$OS" published
+          fi
+          bash bench.sh candidate:local candidate
