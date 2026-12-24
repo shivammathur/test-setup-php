@@ -1,0 +1,354 @@
+name: Compare setup-php archives
+on:
+  push:
+    branches: [test/archive-benchmark-20261224]
+permissions:
+  contents: read
+
+# Balance the four download positions and the preceding action.
+# The runner fetches all four refs before evaluating step conditions.
+# checkout and setup-node bound the timed section of the setup log.
+jobs:
+  order_1:
+    name: full / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    env:
+      VARIANT: full
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the runner's extracted actions before setup
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+      - name: Set up PHP from full
+        if: env.VARIANT == 'full'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from pr
+        if: env.VARIANT == 'pr'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from explicit
+        if: env.VARIANT == 'explicit'
+        uses: shivammathur/test-setup-php@0518d0545c69ad36f54f8c8c24d095d9fb3d780c
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from testable
+        if: env.VARIANT == 'testable'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Verify PHP, extensions and custom INI
+        shell: pwsh
+        run: |
+          php -r 'echo PHP_VERSION, PHP_EOL; exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 && extension_loaded("mbstring") && extension_loaded("gd") && ini_get("memory_limit") === "321M" ? 0 : 1);'
+      - name: Use Node 24 for the build check
+        if: env.VARIANT == 'testable' && runner.os == 'Linux'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Rebuild and test the unpacked source archive
+        if: env.VARIANT == 'testable' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/archived-source"
+          npm ci --no-fund --no-audit
+          npm run build
+          npm test -- --runInBand
+          node_modules/.bin/ncc build -m -o rebuilt
+          diff -ru dist rebuilt
+      - name: Measure matched downloads and unpacking separately
+        if: always() && env.VARIANT == 'full'
+        shell: pwsh
+        run: ./measure.ps1
+
+  order_2:
+    name: pr / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    env:
+      VARIANT: pr
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the runner's extracted actions before setup
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+      - name: Set up PHP from pr
+        if: env.VARIANT == 'pr'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from testable
+        if: env.VARIANT == 'testable'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from full
+        if: env.VARIANT == 'full'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from explicit
+        if: env.VARIANT == 'explicit'
+        uses: shivammathur/test-setup-php@0518d0545c69ad36f54f8c8c24d095d9fb3d780c
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Verify PHP, extensions and custom INI
+        shell: pwsh
+        run: |
+          php -r 'echo PHP_VERSION, PHP_EOL; exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 && extension_loaded("mbstring") && extension_loaded("gd") && ini_get("memory_limit") === "321M" ? 0 : 1);'
+      - name: Use Node 24 for the build check
+        if: env.VARIANT == 'testable' && runner.os == 'Linux'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Rebuild and test the unpacked source archive
+        if: env.VARIANT == 'testable' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/archived-source"
+          npm ci --no-fund --no-audit
+          npm run build
+          npm test -- --runInBand
+          node_modules/.bin/ncc build -m -o rebuilt
+          diff -ru dist rebuilt
+      - name: Measure matched downloads and unpacking separately
+        if: always() && env.VARIANT == 'full'
+        shell: pwsh
+        run: ./measure.ps1
+
+  order_3:
+    name: testable / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    env:
+      VARIANT: testable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the runner's extracted actions before setup
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+      - name: Set up PHP from testable
+        if: env.VARIANT == 'testable'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from explicit
+        if: env.VARIANT == 'explicit'
+        uses: shivammathur/test-setup-php@0518d0545c69ad36f54f8c8c24d095d9fb3d780c
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from pr
+        if: env.VARIANT == 'pr'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from full
+        if: env.VARIANT == 'full'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Verify PHP, extensions and custom INI
+        shell: pwsh
+        run: |
+          php -r 'echo PHP_VERSION, PHP_EOL; exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 && extension_loaded("mbstring") && extension_loaded("gd") && ini_get("memory_limit") === "321M" ? 0 : 1);'
+      - name: Use Node 24 for the build check
+        if: env.VARIANT == 'testable' && runner.os == 'Linux'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Rebuild and test the unpacked source archive
+        if: env.VARIANT == 'testable' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/archived-source"
+          npm ci --no-fund --no-audit
+          npm run build
+          npm test -- --runInBand
+          node_modules/.bin/ncc build -m -o rebuilt
+          diff -ru dist rebuilt
+      - name: Measure matched downloads and unpacking separately
+        if: always() && env.VARIANT == 'full'
+        shell: pwsh
+        run: ./measure.ps1
+
+  order_4:
+    name: explicit / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    env:
+      VARIANT: explicit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the runner's extracted actions before setup
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+      - name: Set up PHP from explicit
+        if: env.VARIANT == 'explicit'
+        uses: shivammathur/test-setup-php@0518d0545c69ad36f54f8c8c24d095d9fb3d780c
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from full
+        if: env.VARIANT == 'full'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from testable
+        if: env.VARIANT == 'testable'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Set up PHP from pr
+        if: env.VARIANT == 'pr'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+        with:
+          php-version: '8.4'
+          extensions: mbstring, gd
+          tools: none
+          ini-values: memory_limit=321M
+        env:
+          update: 'false'
+          fail-fast: 'true'
+      - name: Verify PHP, extensions and custom INI
+        shell: pwsh
+        run: |
+          php -r 'echo PHP_VERSION, PHP_EOL; exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 && extension_loaded("mbstring") && extension_loaded("gd") && ini_get("memory_limit") === "321M" ? 0 : 1);'
+      - name: Use Node 24 for the build check
+        if: env.VARIANT == 'testable' && runner.os == 'Linux'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - name: Rebuild and test the unpacked source archive
+        if: env.VARIANT == 'testable' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/archived-source"
+          npm ci --no-fund --no-audit
+          npm run build
+          npm test -- --runInBand
+          node_modules/.bin/ncc build -m -o rebuilt
+          diff -ru dist rebuilt
+      - name: Measure matched downloads and unpacking separately
+        if: always() && env.VARIANT == 'full'
+        shell: pwsh
+        run: ./measure.ps1
