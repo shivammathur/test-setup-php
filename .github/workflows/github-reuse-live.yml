@@ -1,0 +1,35 @@
+name: Published PHP installer on GitHub runners
+on:
+  push:
+    branches: [test/php-builder-github-reuse-live-20261224]
+permissions:
+  contents: read
+env:
+  setup_php: https://setup-php.com
+  INPUT_EXTENSIONS: xml, gd, imagick, curl, mysql, bcmath, mbstring
+  INPUT_TOOLS: composer
+  ASAN_OPTIONS: detect_leaks=0
+  UBSAN_OPTIONS: halt_on_error=1
+  USE_ZEND_ALLOC: '0'
+  ZEND_DONT_UNLOAD_MODULES: '1'
+  DEBIAN_FRONTEND: noninteractive
+jobs:
+  github:
+    name: Hosted / ${{ matrix.os }} / ${{ matrix.variant }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        variant: [nts, zts, nts-dbgsym, zts-dbgsym, nts-asan, zts-asan]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install, repeat, remove manifest and repeat
+        env:
+          IMAGE: ${{ matrix.os }}
+          VARIANT: ${{ matrix.variant }}
+        shell: bash
+        run: bash check.sh
