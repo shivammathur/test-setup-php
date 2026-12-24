@@ -1,0 +1,32 @@
+name: ASan preinstalled PHP checks
+on:
+  push:
+    branches: [test/php-builder-asan-missing-manifest-20261224]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: PHP ${{ matrix.php }} / ${{ matrix.build }} ASan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2','8.3','8.4','8.5','8.6']
+        build: [nts,zts]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check public installer reuse without the manifest
+        env:
+          SERIES: ${{ matrix.php }}
+          BUILD: ${{ matrix.build }}
+          setup_php: https://setup-php.com
+          INPUT_EXTENSIONS: xml
+          INPUT_TOOLS: composer
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: halt_on_error=1
+          USE_ZEND_ALLOC: '0'
+          ZEND_DONT_UNLOAD_MODULES: '1'
+        run: bash check.sh
