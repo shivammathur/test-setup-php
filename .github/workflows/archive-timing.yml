@@ -1,0 +1,344 @@
+name: Measure setup-php action preparation
+on:
+  push:
+    branches: [test/archive-timing-10x-20261224]
+permissions:
+  contents: read
+env:
+  MEASURE_ONLY: 'true'
+
+# Each job prepares all twelve snapshots, then checks their files.
+# The download markers immediately before and after each interval include
+# transfer, extraction, copying and cleanup. Skip the PHP installation.
+# Every block has the same three trees, with independent SHAs to prevent
+# the runner reusing an extracted action. Balance all six permutations.
+jobs:
+  order_1:
+    name: Trial ${{ matrix.trial }} / Order 1 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare full1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c42c929ba81060cd5e61404711abb4b79f7122a6
+      - name: Prepare pr1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@bfb855856fdf03fcd8f8bbbf7e9b377a8095d51d
+      - name: Prepare testable1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0dcff7f763275aa3f5d1005534634eef90c10274
+      - name: Prepare testable2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@4f0407e98079763a15ddbfe7d60db9ac27d1922f
+      - name: Prepare pr2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@d53ddd82c0002996f3a4f788ac9884612e533861
+      - name: Prepare full2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@dfc453773ad0b88a2d7ac209da18a218cd1299df
+      - name: Prepare pr3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@cfd22f8bf8d4d189434962016c549c302d7993f2
+      - name: Prepare testable3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c87a0c595363f5b204b08fdef6a90aa22a5ef1c7
+      - name: Prepare full3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@35a80531dc96b85441133854ebbd82a7e567ba49
+      - name: Prepare pr4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+      - name: Prepare full4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+      - name: Prepare testable4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.MEASURE_ONLY != 'true'
+      - name: Check every prepared snapshot
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+
+  order_2:
+    name: Trial ${{ matrix.trial }} / Order 2 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare full1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c42c929ba81060cd5e61404711abb4b79f7122a6
+      - name: Prepare testable1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0dcff7f763275aa3f5d1005534634eef90c10274
+      - name: Prepare pr1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@bfb855856fdf03fcd8f8bbbf7e9b377a8095d51d
+      - name: Prepare full2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@dfc453773ad0b88a2d7ac209da18a218cd1299df
+      - name: Prepare pr2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@d53ddd82c0002996f3a4f788ac9884612e533861
+      - name: Prepare testable2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@4f0407e98079763a15ddbfe7d60db9ac27d1922f
+      - name: Prepare testable3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c87a0c595363f5b204b08fdef6a90aa22a5ef1c7
+      - name: Prepare full3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@35a80531dc96b85441133854ebbd82a7e567ba49
+      - name: Prepare pr3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@cfd22f8bf8d4d189434962016c549c302d7993f2
+      - name: Prepare pr4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+      - name: Prepare testable4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+      - name: Prepare full4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.MEASURE_ONLY != 'true'
+      - name: Check every prepared snapshot
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+
+  order_3:
+    name: Trial ${{ matrix.trial }} / Order 3 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare pr1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@bfb855856fdf03fcd8f8bbbf7e9b377a8095d51d
+      - name: Prepare full1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c42c929ba81060cd5e61404711abb4b79f7122a6
+      - name: Prepare testable1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0dcff7f763275aa3f5d1005534634eef90c10274
+      - name: Prepare full2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@dfc453773ad0b88a2d7ac209da18a218cd1299df
+      - name: Prepare testable2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@4f0407e98079763a15ddbfe7d60db9ac27d1922f
+      - name: Prepare pr2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@d53ddd82c0002996f3a4f788ac9884612e533861
+      - name: Prepare testable3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c87a0c595363f5b204b08fdef6a90aa22a5ef1c7
+      - name: Prepare pr3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@cfd22f8bf8d4d189434962016c549c302d7993f2
+      - name: Prepare full3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@35a80531dc96b85441133854ebbd82a7e567ba49
+      - name: Prepare testable4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+      - name: Prepare full4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+      - name: Prepare pr4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.MEASURE_ONLY != 'true'
+      - name: Check every prepared snapshot
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+
+  order_4:
+    name: Trial ${{ matrix.trial }} / Order 4 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare pr1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@bfb855856fdf03fcd8f8bbbf7e9b377a8095d51d
+      - name: Prepare testable1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0dcff7f763275aa3f5d1005534634eef90c10274
+      - name: Prepare full1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c42c929ba81060cd5e61404711abb4b79f7122a6
+      - name: Prepare pr2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@d53ddd82c0002996f3a4f788ac9884612e533861
+      - name: Prepare full2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@dfc453773ad0b88a2d7ac209da18a218cd1299df
+      - name: Prepare testable2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@4f0407e98079763a15ddbfe7d60db9ac27d1922f
+      - name: Prepare full3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@35a80531dc96b85441133854ebbd82a7e567ba49
+      - name: Prepare pr3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@cfd22f8bf8d4d189434962016c549c302d7993f2
+      - name: Prepare testable3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c87a0c595363f5b204b08fdef6a90aa22a5ef1c7
+      - name: Prepare testable4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+      - name: Prepare pr4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+      - name: Prepare full4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.MEASURE_ONLY != 'true'
+      - name: Check every prepared snapshot
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+
+  order_5:
+    name: Trial ${{ matrix.trial }} / Order 5 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare testable1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0dcff7f763275aa3f5d1005534634eef90c10274
+      - name: Prepare full1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c42c929ba81060cd5e61404711abb4b79f7122a6
+      - name: Prepare pr1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@bfb855856fdf03fcd8f8bbbf7e9b377a8095d51d
+      - name: Prepare pr2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@d53ddd82c0002996f3a4f788ac9884612e533861
+      - name: Prepare testable2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@4f0407e98079763a15ddbfe7d60db9ac27d1922f
+      - name: Prepare full2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@dfc453773ad0b88a2d7ac209da18a218cd1299df
+      - name: Prepare full3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@35a80531dc96b85441133854ebbd82a7e567ba49
+      - name: Prepare testable3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c87a0c595363f5b204b08fdef6a90aa22a5ef1c7
+      - name: Prepare pr3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@cfd22f8bf8d4d189434962016c549c302d7993f2
+      - name: Prepare full4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+      - name: Prepare pr4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+      - name: Prepare testable4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.MEASURE_ONLY != 'true'
+      - name: Check every prepared snapshot
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
+
+  order_6:
+    name: Trial ${{ matrix.trial }} / Order 6 / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare testable1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0dcff7f763275aa3f5d1005534634eef90c10274
+      - name: Prepare pr1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@bfb855856fdf03fcd8f8bbbf7e9b377a8095d51d
+      - name: Prepare full1
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c42c929ba81060cd5e61404711abb4b79f7122a6
+      - name: Prepare testable2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@4f0407e98079763a15ddbfe7d60db9ac27d1922f
+      - name: Prepare full2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@dfc453773ad0b88a2d7ac209da18a218cd1299df
+      - name: Prepare pr2
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@d53ddd82c0002996f3a4f788ac9884612e533861
+      - name: Prepare pr3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@cfd22f8bf8d4d189434962016c549c302d7993f2
+      - name: Prepare full3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@35a80531dc96b85441133854ebbd82a7e567ba49
+      - name: Prepare testable3
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@c87a0c595363f5b204b08fdef6a90aa22a5ef1c7
+      - name: Prepare full4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@e4de0ca39ddec4ab49c2e1d8fb1e51e9bfc04f71
+      - name: Prepare testable4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@0a222b53c2cad0ca5962c67a344e6ddc767fe196
+      - name: Prepare pr4
+        if: env.MEASURE_ONLY != 'true'
+        uses: shivammathur/test-setup-php@57e53cb54d60d66129594d184c16b929c1e40f69
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.MEASURE_ONLY != 'true'
+      - name: Check every prepared snapshot
+        shell: pwsh
+        run: if ($IsWindows) { python verify.py } else { python3 verify.py }
