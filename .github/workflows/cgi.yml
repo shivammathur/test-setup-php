@@ -1,0 +1,31 @@
+name: PHP master CGI isolation with the staged runtime
+on:
+  push:
+    paths: [cgi.json, cgi.ps1, .github/workflows/cgi.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        extensions: [disabled, enabled]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: php/php-src
+          ref: fd39caf3c7cbdcc68f1fc8dbae0c1b0e72c46766
+          path: source
+          sparse-checkout: |
+            sapi/cgi/tests
+          persist-credentials: false
+      - name: Check the CGI suite serially
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXTENSIONS: ${{ matrix.extensions }}
+        run: ./cgi.ps1
