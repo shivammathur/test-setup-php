@@ -1,0 +1,14 @@
+name: Verify PHP SDK staging on Windows
+on:
+  push:
+    paths: [canonical.json, canonical.ps1, .github/workflows/canonical.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify package hashes and series selections
+        shell: pwsh
+        run: ./canonical.ps1
