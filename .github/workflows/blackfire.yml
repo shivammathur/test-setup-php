@@ -1,0 +1,149 @@
+name: Blackfire on Windows
+on:
+  push:
+    branches: [test/blackfire-binary-fallback-20261229]
+permissions:
+  contents: read
+jobs:
+  tools:
+    name: Windows 8.3 tools
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@dc37e407ecd4e68d30ffb719bb58c9db009cd430
+        with:
+          php-version: '8.3'
+          tools: behat, blackfire, churn, composer-require-checker, composer-normalize, flex, phan, infection, php-cs-fixer, phpcs, phpcbf, phpcpd, phpstan, phpmd, cs2pr, codeception, phpunit, phpunit-bridge, phpunit-polyfills, pie, psalm, phing, phinx, phive, deployer, protoc, pecl, phpdoc, phpize, php-config, rector, symfony, vapor-cli
+      - name: Verify the installed CLI
+        run: |
+          php -v
+          blackfire version
+          if ($LASTEXITCODE) { throw 'Blackfire CLI failed' }
+          if (git status --porcelain) { throw 'Unexpected workspace changes' }
+  fallback:
+    name: Windows 8.3 with both PowerShell downloads unavailable
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: dc37e407ecd4e68d30ffb719bb58c9db009cd430
+          persist-credentials: false
+      - name: Simulate release and binary download failures in PowerShell
+        run: |
+          $file = 'src/scripts/win32/downloads/Get-BlackfireVersion.ps1'
+          $code = Get-Content $file -Raw
+          $api = 'https://blackfire.io/api/v1/releases'
+          if (!$code.Contains($api)) { throw 'Missing release API call' }
+          Set-Content $file ($code.Replace($api, 'http://127.0.0.1:1/releases'))
+          $binary = 'src/scripts/win32/downloads/Get-BlackfireBinary.ps1'
+          $script = Get-Content $binary -Raw
+          $call = 'Get-File -Url $Url -OutFile $temp'
+          if (!$script.Contains($call)) { throw 'Expected download command missing' }
+          Set-Content $binary ($script.Replace($call, 'Get-File -Url http://127.0.0.1:1/download -OutFile $temp'))
+          git diff -- $file $binary
+          $curl = "$env:ProgramFiles\Git\mingw64\bin\curl.exe"
+          if (!(Test-Path $curl)) { $curl = 'curl.exe' }
+          & $curl --version
+      - uses: ./
+        with:
+          php-version: '8.3'
+          tools: blackfire
+          extensions: blackfire
+          coverage: none
+        env:
+          fail-fast: 'true'
+      - name: Execute the CLI and load the PHP probe
+        run: |
+          $cli = blackfire version
+          if ($LASTEXITCODE -or !$cli) { throw 'Blackfire CLI failed' }
+          $cli
+          php -r 'if (!extension_loaded("blackfire")) {exit(1);} echo "PHP ",PHP_VERSION," Blackfire ",phpversion("blackfire"),PHP_EOL;'
+          if ($LASTEXITCODE) { throw 'Blackfire extension failed' }
+  retry:
+    name: Windows release lookup after HTTP 503 and a connection reset
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: dc37e407ecd4e68d30ffb719bb58c9db009cd430
+          persist-credentials: false
+      - name: Require third-attempt recovery for both components
+        shell: pwsh
+        run: |
+          @'
+          const http = require('node:http');
+          const fs = require('node:fs');
+          let count = 0;
+          const server = http.createServer((request, response) => {
+            const attempt = ++count;
+            fs.appendFileSync('requests.log', attempt + ' ' + request.url + '\n');
+            if (attempt % 3 === 1) {
+              response.writeHead(503);
+              response.end('Service unavailable');
+            } else if (attempt % 3 === 2) {
+              response.writeHead(200, {'Content-Type': 'application/json', 'Content-Length': 100});
+              response.write('{"cli":');
+              setTimeout(() => request.socket.resetAndDestroy(), 100);
+            } else {
+              response.writeHead(200, {'Content-Type': 'application/json'});
+              response.end('{"cli":"2.1.0","probe":{"php":"1.2.3"}}');
+            }
+          });
+          server.listen(0, '127.0.0.1', () => fs.writeFileSync('port.txt', String(server.address().port)));
+          '@ | Set-Content server.cjs
+          $server = Start-Process node -ArgumentList server.cjs -NoNewWindow -PassThru
+          try {
+            for ($i=0; $i -lt 50 -and !(Test-Path port.txt); $i++) { Start-Sleep -Milliseconds 100 }
+            $port = Get-Content port.txt
+            $source = Get-Content src/scripts/win32/downloads/Get-BlackfireVersion.ps1 -Raw
+            . ./src/scripts/win32/downloads/Get-File.ps1
+            . ([scriptblock]::Create($source.Replace('https://blackfire.io/api/v1/releases', "http://127.0.0.1:$port/releases")))
+            $cli = Get-BlackfireVersion
+            $probe = Get-BlackfireVersion -PhpVersion 83
+            Get-Content requests.log
+            "CLI $cli / probe $probe"
+            if ($cli -ne '2.1.0' -or $probe -ne '1.2.3' -or @(Get-Content requests.log).Count -ne 6) { throw 'Unexpected release lookup result' }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+          }
+  cleanup:
+    name: Handle partial downloads without damaging the installation
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: dc37e407ecd4e68d30ffb719bb58c9db009cd430
+          persist-credentials: false
+      - name: Fail both clients, then check the existing DLL and the staging directory
+        shell: pwsh
+        run: |
+          . ./src/scripts/win32/downloads/Get-BlackfireBinary.ps1
+          $dir = Join-Path $env:RUNNER_TEMP 'blackfire test'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $dll = Join-Path $dir 'blackfire.dll'
+          Set-Content $dll 'previous'
+          function Get-File($Url,$OutFile) {
+            Set-Content $OutFile 'incomplete'
+            throw 'Simulated partial download'
+          }
+          $failed = $false
+          try {
+            Get-BlackfireBinary -Url https://127.0.0.1:1/blackfire.dll -OutFile $dll
+          } catch {
+            Write-Host $_
+            $failed = $_.Exception.Message -like '*exit code 7*'
+          }
+          if (!$failed -or (Get-Content $dll) -ne 'previous' -or @(Get-ChildItem $dir).Count -ne 1) {
+            throw 'Unexpected download result or damaged previous file'
+          }
+          'Original DLL preserved. No partial files left.'
+          exit 0
