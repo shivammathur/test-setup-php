@@ -1,0 +1,58 @@
+name: Blackfire on Windows
+on:
+  push:
+    branches: [test/blackfire-release-fallback-20261229]
+permissions:
+  contents: read
+jobs:
+  tools:
+    name: Windows 8.3 tools
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@0b503dbf6e04a69ddb51e28aa57f6bf285223ffa
+        with:
+          php-version: '8.3'
+          tools: behat, blackfire, churn, composer-require-checker, composer-normalize, flex, phan, infection, php-cs-fixer, phpcs, phpcbf, phpcpd, phpstan, phpmd, cs2pr, codeception, phpunit, phpunit-bridge, phpunit-polyfills, pie, psalm, phing, phinx, phive, deployer, protoc, pecl, phpdoc, phpize, php-config, rector, symfony, vapor-cli
+      - name: Verify the installed CLI
+        run: |
+          php -v
+          blackfire version
+          if ($LASTEXITCODE) { throw 'Blackfire CLI failed' }
+          if (git status --porcelain) { throw 'Unexpected workspace changes' }
+  fallback:
+    name: Windows 8.3 with unavailable Blackfire API
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/setup-php
+          ref: 0b503dbf6e04a69ddb51e28aa57f6bf285223ffa
+          persist-credentials: false
+      - name: Point just the releases API at a closed loopback port
+        run: |
+          $file = 'src/scripts/win32/downloads/Get-BlackfireVersion.ps1'
+          $code = Get-Content $file -Raw
+          $api = 'https://blackfire.io/api/v1/releases'
+          if (!$code.Contains($api)) { throw 'Missing release API call' }
+          Set-Content $file ($code.Replace($api, 'http://127.0.0.1:1/releases'))
+          git diff -- $file
+      - uses: ./
+        with:
+          php-version: '8.3'
+          tools: blackfire
+          extensions: blackfire
+          coverage: none
+        env:
+          fail-fast: 'true'
+      - name: Execute the CLI and load the PHP probe
+        run: |
+          $cli = blackfire version
+          if ($LASTEXITCODE -or !$cli) { throw 'Blackfire CLI failed' }
+          $cli
+          php -r 'if (!extension_loaded("blackfire")) {exit(1);} echo "PHP ",PHP_VERSION," Blackfire ",phpversion("blackfire"),PHP_EOL;'
+          if ($LASTEXITCODE) { throw 'Blackfire extension failed' }
