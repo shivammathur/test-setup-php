@@ -1,0 +1,56 @@
+name: Blackfire Windows download check
+on:
+  push:
+    branches: [test/blackfire-windows-transport-20261229]
+permissions: {}
+jobs:
+  downloads:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        sample: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    timeout-minutes: 5
+    steps:
+      - name: Compare downloads when PowerShell fails
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $client = "$env:ProgramFiles\Git\mingw64\bin\curl.exe"
+          $api = 'https://blackfire.io/api/v1/releases'
+          $zip = 'https://packages.blackfire.io/binaries/blackfire/2026.12.2/blackfire-windows_amd64.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'download.tmp'
+          $failed = $false
+          foreach ($uri in $api, $zip) {
+            $hostName = ([uri]$uri).Host
+            $ips = [Net.Dns]::GetHostAddresses($hostName) -join ','
+            $headers = if ($uri -eq $zip) { @{Range='bytes=0-255'} } else { @{} }
+            $time = [Diagnostics.Stopwatch]::StartNew()
+            try {
+              $r = Invoke-WebRequest -Uri $uri -Headers $headers -TimeoutSec 12 -OutFile $dest -PassThru
+              "Default $hostName $ips HTTP $($r.StatusCode) time $($time.ElapsedMilliseconds) bytes $((Get-Item $dest).Length)"
+            } catch {
+              "Default $hostName $ips FAILED time $($time.ElapsedMilliseconds) $($_.Exception.GetBaseException().Message)"
+              $failed = $true
+            }
+          }
+          if (!$failed) { exit 0 }
+          foreach ($program in 'curl.exe', $client) {
+            if (!(Get-Command $program -ErrorAction SilentlyContinue)) { continue }
+            & $program --version | Select-Object -First 1
+            & $program -sS --max-time 15 -o $dest -w "CLI client $program http=%{http_code} time=%{time_total} bytes=%{size_download}\n" $zip
+            if ($LASTEXITCODE -eq 0) { Get-FileHash $dest | Format-List Hash }
+          }
+          foreach ($protocol in 'Tls12','Default') {
+            $time.Restart()
+            try {
+              $r = Invoke-WebRequest -Uri $zip -TimeoutSec 15 -SslProtocol $protocol -OutFile $dest -PassThru
+              "PowerShell $protocol HTTP $($r.StatusCode) time $($time.ElapsedMilliseconds) bytes $((Get-Item $dest).Length)"
+            } catch {
+              "PowerShell $protocol FAILED time $($time.ElapsedMilliseconds) $($_.Exception.GetBaseException().Message)"
+            }
+          }
+          node -e "fetch(process.argv[1],{signal:AbortSignal.timeout(15000)}).then(async r=>console.log('Node result',r.status,(await r.arrayBuffer()).byteLength)).catch(e=>console.error('Node result',e.cause||e.message))" $zip
