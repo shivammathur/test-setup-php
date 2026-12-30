@@ -1,0 +1,93 @@
+name: Time PHP downloads, extraction and Homebrew setup
+on:
+  push:
+    branches: [test/php-darwin-stage-timings-20261230]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: PHP ${{ matrix.platform.php }} / ${{ matrix.runner }} / ${{ matrix.platform.mode }} / ${{ matrix.sample }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
+        platform:
+          - {php: '8.3', mode: stock}
+          - {php: '8.4', mode: stock}
+          - {php: '8.3', mode: mirror}
+        runner: [macos-15, macos-15-intel]
+    env:
+      PROFILE_MODE: ${{ matrix.platform.mode }}
+      PHP_VERSION: ${{ matrix.platform.php }}
+      use_builds_cache: 'true'
+      PHP_DARWIN_CACHE_ONLY: 'true'
+      PHP_DARWIN_SOURCE_CACHE_READ_ONLY: 'true'
+      PHP_DARWIN_REQUIRE_CACHE: 'true'
+      PHP_DARWIN_REQUIRE_PACKS: 'false'
+      PHP_DARWIN_REQUIRE_XDEBUG: 'false'
+      PHP_DARWIN_REQUIRE_PCOV: 'false'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the reviewed cache checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shivammathur/php-darwin
+          ref: 93af62397eb69d06b19898ed3c3f5649c8798a32
+          path: .cache-tools
+          persist-credentials: false
+      - uses: ./.cache-tools/.github/actions/node-runtime
+      - name: Prepare a cold cache-only installation
+        shell: bash
+        run: |
+          case '${{ matrix.runner }}' in
+            macos-15|macos-26) test "$(uname -m)" = arm64 ;;
+            macos-15-intel|macos-26-intel) test "$(uname -m)" = x86_64 ;;
+          esac
+          bash .cache-tools/scripts/tests/helpers/prepare-homebrew.sh
+          bash .cache-tools/scripts/build/cleanup-taps.sh
+          bash .cache-tools/scripts/tests/helpers/remove-preinstalled-php.sh
+          bash .cache-tools/scripts/build/archive-tools.sh
+          test "${{ runner.environment }}" = github-hosted
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          prefix=$(brew --prefix)
+          for pkg in aspell icu4c@79; do
+            echo "BEFORE $pkg $(readlink "$prefix/opt/$pkg" || echo absent)"
+          done
+          bash .cache-tools/scripts/tests/helpers/prepare-e2e.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Setup PHP cold
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ matrix.platform.php }}
+          tools: none
+          ini-file: production
+        env:
+          BASH_ENV: ${{ github.workspace }}/scripts/measure-installer.sh
+          PHP_DARWIN_PREFER_MIRROR: ${{ matrix.platform.mode == 'mirror' }}
+      - name: Check PHP, taps and Homebrew receipts
+        run: |
+          bash scripts/verify.sh cold
+          grep -q " archive.extract$" "$RUNNER_TEMP/php-darwin-install-cold.events"
+          grep -q " hashed$" "$RUNNER_TEMP/php-darwin-install-cold.events"
+      - name: Check PSpell and English dictionary
+        if: matrix.platform.php != '8.4'
+        run: |
+          # shellcheck disable=SC2016
+          php -n -r '$d=pspell_new("en"); if (!$d || !pspell_check($d,"hello")) exit(1); echo "PSPELL OK\n";'
+          du -sk "$(brew --prefix)"/opt/aspell/
+      - name: Diagnostics
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/php-darwin-install-cold.events" || true
+          tail -20 "$RUNNER_TEMP/php-darwin-install-cold.log" || true
