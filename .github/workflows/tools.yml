@@ -1,0 +1,123 @@
+name: Test installed PHP and pkgconf in Homebrew extension formulae
+on:
+  push:
+    branches: [test/php-darwin-intel-tap-tools-20261230]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: PHP ${{ matrix.php }} / ${{ matrix.runner }} / ${{ matrix.sample }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.6', '8.7']
+        runner: [macos-15-intel]
+        sample: [packs]
+    env:
+      PHP_VERSION: ${{ matrix.php }}
+      use_builds_cache: 'true'
+      PHP_DARWIN_CACHE_ONLY: 'true'
+      PHP_DARWIN_SOURCE_CACHE_READ_ONLY: 'true'
+      PHP_DARWIN_REQUIRE_CACHE: 'true'
+      PHP_DARWIN_REQUIRE_PACKS: ${{ matrix.sample == 'packs' }}
+      PHP_DARWIN_REQUIRE_XDEBUG: ${{ matrix.sample == 'packs' }}
+      PHP_DARWIN_REQUIRE_PCOV: ${{ matrix.sample == 'packs' && matrix.php != '5.6' && matrix.php != '7.0' }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the reviewed cache checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shivammathur/php-darwin
+          ref: 93af62397eb69d06b19898ed3c3f5649c8798a32
+          path: .cache-tools
+          persist-credentials: false
+      - uses: ./.cache-tools/.github/actions/node-runtime
+      - name: Prepare a cold cache-only installation
+        shell: bash
+        run: |
+          case '${{ matrix.runner }}' in
+            macos-15|macos-26) test "$(uname -m)" = arm64 ;;
+            macos-15-intel|macos-26-intel) test "$(uname -m)" = x86_64 ;;
+          esac
+          bash .cache-tools/scripts/tests/helpers/prepare-homebrew.sh
+          bash .cache-tools/scripts/build/cleanup-taps.sh
+          bash .cache-tools/scripts/tests/helpers/remove-preinstalled-php.sh
+          bash .cache-tools/scripts/build/archive-tools.sh
+          bash .cache-tools/scripts/tests/helpers/prepare-e2e.sh
+          "$PHP_DARWIN_NODE" - <<'NODE'
+          const fs = require('node:fs');
+          const {packs, supportsPack} = require('./.cache-tools/scripts/installer/install-extensions.cjs');
+          const enabled = process.env.PHP_DARWIN_REQUIRE_PACKS === 'true';
+          const names = enabled ? Object.keys(packs).filter(name => supportsPack(name, process.env.PHP_VERSION)) : [];
+          const cached = enabled ? fs.readFileSync(`.cache-tools/conf/cached-extensions/${process.env.PHP_VERSION}`, 'utf8').trim().split(/\s+/) : [];
+          fs.appendFileSync(process.env.GITHUB_ENV, `CACHE_EXTENSIONS=${[...cached, ...names].join(', ')}\n`);
+          NODE
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Setup PHP cold
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.CACHE_EXTENSIONS }}
+          tools: none
+          ini-file: production
+        env:
+          BASH_ENV: ${{ github.workspace }}/scripts/measure-installer.sh
+          INSTALL_PHASE: cold
+      - name: Check cold PHP and requested optional packs
+        run: bash scripts/verify.sh cold
+      - name: Setup PHP warm
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.CACHE_EXTENSIONS }}
+          tools: none
+          ini-file: production
+        env:
+          BASH_ENV: ${{ github.workspace }}/scripts/measure-installer.sh
+          INSTALL_PHASE: warm
+      - name: Check warm PHP and requested optional packs
+        run: bash scripts/verify.sh warm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: shivammathur/homebrew-extensions
+          ref: 81cf7804364f7cd46638c4c306ce46ecc5f4b29b
+          path: .extension-tap
+          persist-credentials: false
+      - name: Verify installed tools and scope the experiment to raphf and uploadprogress
+        run: bash scripts/tools.sh
+      - name: Add two tap extensions using the verified prerequisites
+        timeout-minutes: 8
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.CACHE_EXTENSIONS }}, raphf, uploadprogress
+          tools: none
+          ini-file: production
+        env:
+          BASH_ENV: ${{ github.workspace }}/scripts/measure-installer.sh
+          INSTALL_PHASE: tap
+      - name: Verify tap installation and preserved PHP and packs
+        if: matrix.sample == 'packs'
+        run: bash scripts/verify-tap.sh
+      - name: Inspect dependency changes
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/tap-output.log" ]]; then
+            sed -E 's#https?://[^[:space:]]+#URL#g' "$RUNNER_TEMP/tap-output.log" |tail -90 |cut -c1-250
+          fi
+          if [[ -f "$RUNNER_TEMP/before-tap.txt" ]]; then
+            brew list --versions | sort > "$RUNNER_TEMP/after-tap.txt"
+            diff -u "$RUNNER_TEMP/before-tap.txt" "$RUNNER_TEMP/after-tap.txt" || true
+            diff -u "$RUNNER_TEMP/before-tap.txt" <(grep -Ev '^(uploadprogress|raphf)@' "$RUNNER_TEMP/after-tap.txt")
+          fi
