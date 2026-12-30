@@ -1,0 +1,34 @@
+name: Compare the same PHP 8.3 Aspell data on both runner images
+on:
+  push:
+    branches: [test/php-darwin-aspell-throughput-20261230]
+permissions:
+  contents: read
+jobs:
+  read:
+    name: Aspell / ${{ matrix.runner }} / ${{ matrix.sample }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
+        runner: [macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download and verify the identical PHP 8.3 dependency frame
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          tar --version
+          zstd --version
+          url='https://github.com/shivammathur/php-darwin/releases/download/php-8.3/php_8.3-nts-release+darwin_arm64.b099e73f1a3b08e279c492587c7f5de897e8a977ca8f48beb030783af87da531.tar.zst'
+          curl -fsSL --max-time 120 --retry 2 -o release.tar.zst "$url"
+          echo "b099e73f1a3b08e279c492587c7f5de897e8a977ca8f48beb030783af87da531  release.tar.zst" | shasum -a 256 -c -
+          /usr/bin/curl -q --proto '=file' -fsS --range 40379317-166806109 file:///dev/fd/0 < release.tar.zst > aspell.zst
+          echo "c2e742c84a3d54136afead8c79bfeb5594aaec1102a407cd619797456c2e50de  aspell.zst" | shasum -a 256 -c -
+      - name: Time local operations in new temporary directories
+        run: python3 measure.py
+        env:
+          SAMPLE: ${{ matrix.sample }}
