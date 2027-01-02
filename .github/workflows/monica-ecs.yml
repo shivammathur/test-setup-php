@@ -1,0 +1,156 @@
+name: Monica ECS dependency check
+
+on:
+  push:
+    branches: [test/monica-ecs-standalone-341c41c]
+
+permissions:
+  contents: read
+
+jobs:
+  ecs:
+    name: ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: Full Composer install
+            bin: vendor/bin/ecs
+          - mode: Standalone ECS
+            bin: ecs
+          - mode: Standalone ECS with sparse checkout
+            bin: ecs
+            sparse: |
+              *.php
+              /composer.json
+              /composer.lock
+              /.gitignore
+              /.editorconfig
+    env:
+      ECS: ${{ matrix.bin }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Monica at the merge commit from job 164527616590
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: monicahq/monica
+          ref: 341c41cd6475344b0909162aadd156867a179fdc
+          persist-credentials: false
+          sparse-checkout: ${{ matrix.sparse || '' }}
+          sparse-checkout-cone-mode: false
+
+      - name: Read the exact ECS version from composer.lock
+        id: lock
+        run: |
+          version=$(jq -er '.["packages-dev"][] | select(.name == "symplify/easy-coding-standard").version' composer.lock)
+          test "$version" = 13.4.3
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Run Monica's original PHP and Composer setup
+        if: matrix.bin == 'vendor/bin/ecs'
+        uses: ./.github/actions/php
+
+      - name: Setup PHP with only ECS
+        if: matrix.bin == 'ecs'
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: ecs:${{ steps.lock.outputs.version }}
+
+      - name: Run the unmodified ECS check
+        run: |
+          if [[ "$ECS" == ecs ]]; then test ! -e vendor; fi
+          "$ECS" check
+
+      - name: Inspect installed packages and resolved configuration
+        run: |
+          bin=$(command -v "$ECS")
+          manifest="$(dirname "$bin")/../composer/installed.json"
+          echo "Binary $bin"
+          jq '.packages | length' "$manifest"
+          jq '.packages[] | select(.name == "symplify/easy-coding-standard") | {name,version,require}' "$manifest"
+          ref=$(jq -r '.["packages-dev"][] | select(.name == "symplify/easy-coding-standard").source.reference' composer.lock)
+          jq -e --arg ref "$ref" '.packages[] | select(.name == "symplify/easy-coding-standard") | .source.reference == $ref' "$manifest"
+          if [[ "$ECS" == ecs ]]; then
+            test ! -e vendor
+            jq -e '.packages | length == 1' "$manifest"
+          else
+            find bootstrap/cache -name '*.php' -print
+          fi
+          "$ECS" dump-config | jq -cS '.paths |= sort' > "$RUNNER_TEMP/config.json"
+          jq '.rules | length' "$RUNNER_TEMP/config.json"
+          sha256sum "$RUNNER_TEMP/config.json"
+
+      - name: Compare tracked PHP files and record files opened by ECS
+        shell: python
+        run: |
+          import ctypes, hashlib, os, struct, subprocess
+          from pathlib import Path
+          tracked = set(subprocess.check_output(["git", "ls-files", "-z", "*.php"]).decode().split("\0")[:-1])
+          missing = [name for name in tracked if not Path(name).is_file()]
+          print(f"Tracked PHP files: {len(tracked)}. Missing: {len(missing)}", flush=True)
+          assert len(tracked) == 5025 and not missing, missing[:10]
+
+          # Observe a separate run so instrumentation does not affect the benchmark.
+          libc = ctypes.CDLL(None, use_errno=True)
+          fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+          assert fd >= 0
+          dirs = {Path(name).parent for name in tracked}
+          if Path("bootstrap/cache").is_dir():
+              dirs.add(Path("bootstrap/cache"))
+          watches = {}
+          for folder in dirs:
+              wd = libc.inotify_add_watch(fd, os.fsencode(folder), 0x20)  # IN_OPEN
+              assert wd >= 0, (folder, ctypes.get_errno())
+              watches[wd] = folder
+          subprocess.run([os.environ["ECS"], "check", "--clear-cache"], check=True)
+          opened = set()
+          while True:
+              try:
+                  data = os.read(fd, 1024 * 1024)
+              except BlockingIOError:
+                  break
+              pos = 0
+              while pos < len(data):
+                  wd, mask, _, size = struct.unpack_from("iIII", data, pos)
+                  assert not mask & 0x4000, "inotify queue overflow"
+                  pos += 16
+                  name = os.fsdecode(data[pos:pos + size].split(b"\0")[0])
+                  pos += size
+                  if name.endswith(".php"):
+                      opened.add(str(watches[wd] / name))
+          os.close(fd)
+          files = sorted(opened & tracked)
+          print("Opened tracked PHP files:", len(files))
+          print("Path list SHA256:", hashlib.sha256("\n".join(files).encode()).hexdigest())
+          print("Additional PHP files in watched directories:", sorted(opened - tracked))
+          assert len(files) > 4000
+
+      - name: Confirm a style violation fails and the clean tree passes
+        run: |
+          probe=app/EcsStyleProbe.php
+          test ! -e "$probe"
+          printf '%s\n' '<?php' 'class EcsStyleProbe{public function value( ){return 1;}}' > "$probe"
+          result="$RUNNER_TEMP/probe.txt"
+          status=0
+          "$ECS" check > "$result" 2>&1 || status=$?
+          cat "$result"
+          echo "Probe exit code $status"
+          test "$status" = 2
+          grep -Fq "$probe" "$result"
+          grep -Fq 'DeclareStrictTypesFixer' "$result"
+          grep -Fq 'HeaderCommentFixer' "$result"
+          rm "$probe"
+          if [[ "$ECS" == ecs ]]; then
+            test ! -e vendor
+          else
+            # Compare counts with the standalone job after removing only generated files.
+            mv bootstrap/cache/{packages,services}.php "$RUNNER_TEMP/"
+          fi
+          "$ECS" check
+          git diff --exit-code
