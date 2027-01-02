@@ -1,0 +1,149 @@
+name: Compare unpinned ECS and Composer on Monica
+
+on:
+  push:
+    branches: [test/monica-ecs-unpinned-341c41c]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: setup-php with tools ecs
+            method: tools
+          - name: Composer require only ECS
+            method: require
+          - name: Full Composer install
+            method: install
+          - name: tools ecs with sparse checkout and no project manifests
+            method: tools
+            sparse: |
+              *.php
+              /.gitignore
+              /.editorconfig
+              /bootstrap/cache/.gitignore
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out Monica at the original merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: monicahq/monica
+          ref: 341c41cd6475344b0909162aadd156867a179fdc
+          persist-credentials: false
+          sparse-checkout: ${{ matrix.sparse || '' }}
+          sparse-checkout-cone-mode: false
+
+      - name: Setup PHP and unpinned ECS
+        if: matrix.method == 'tools'
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: ecs
+
+      - name: Setup PHP with Composer
+        if: matrix.method != 'tools'
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
+        with:
+          php-version: '8.5'
+          coverage: none
+
+      - name: Install only ECS with Composer in an empty directory
+        if: matrix.method == 'require'
+        run: |
+          mkdir "$RUNNER_TEMP/ecs"
+          composer require --working-dir="$RUNNER_TEMP/ecs" symplify/easy-coding-standard --no-interaction --no-progress --prefer-dist
+          echo "$RUNNER_TEMP/ecs/vendor/bin" >> "$GITHUB_PATH"
+
+      - name: Install the full locked project including development packages
+        if: matrix.method == 'install'
+        run: |
+          composer install --no-interaction --no-progress --prefer-dist --optimize-autoloader
+          echo "$PWD/vendor/bin" >> "$GITHUB_PATH"
+
+      - name: Time the clean check
+        run: ecs check
+
+      - name: Verify ECS installation and resolved rules
+        env:
+          METHOD: ${{ matrix.method }}
+          SPARSE: ${{ matrix.sparse != '' && matrix.sparse != null }}
+        run: |
+          bin=$(command -v ecs)
+          manifest="$(dirname "$bin")/../composer/installed.json"
+          echo "Binary $bin"
+          jq -ce '.packages as $all | $all[] | select(.name == "symplify/easy-coding-standard") |
+            {packages: ($all | length), version, source: .source.reference, require}' "$manifest"
+          if [[ "$METHOD" == install ]]; then
+            test -x vendor/bin/ecs
+            test "$(jq '.packages | length' "$manifest")" = 251
+          else
+            test ! -e vendor
+            test "$(jq '.packages | length' "$manifest")" = 1
+          fi
+          if [[ "$SPARSE" == true ]]; then
+            test ! -e composer.json
+            test ! -e composer.lock
+            echo "No project composer.json or composer.lock"
+          fi
+          ecs dump-config | jq -cS '.paths |= sort' > "$RUNNER_TEMP/config.json"
+          jq -c '{rules: (.rules | length), paths: (.paths | length)}' "$RUNNER_TEMP/config.json"
+          sha256sum "$RUNNER_TEMP/config.json"
+          git diff --exit-code
+
+      - name: Compare tracked PHP files and record files opened by ECS
+        shell: python
+        run: |
+          import ctypes, hashlib, os, struct, subprocess
+          from pathlib import Path
+          tracked = set(subprocess.check_output(["git", "ls-files", "-z", "*.php"]).decode().split("\0")[:-1])
+          missing = [name for name in tracked if not Path(name).is_file()]
+          print(f"Tracked PHP files: {len(tracked)}. Missing: {len(missing)}", flush=True)
+          assert len(tracked) == 5025 and not missing, missing[:10]
+
+          # Observe a second run without affecting the first check.
+          libc = ctypes.CDLL(None, use_errno=True)
+          fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+          assert fd >= 0
+          dirs = {Path(name).parent for name in tracked}
+          if Path("bootstrap/cache").is_dir():
+              dirs.add(Path("bootstrap/cache"))
+          watches = {}
+          for folder in dirs:
+              wd = libc.inotify_add_watch(fd, os.fsencode(folder), 0x20)  # IN_OPEN
+              assert wd >= 0, (folder, ctypes.get_errno())
+              watches[wd] = folder
+          subprocess.run(["ecs", "check", "--clear-cache"], check=True)
+          opened = set()
+          while True:
+              try:
+                  data = os.read(fd, 1024 * 1024)
+              except BlockingIOError:
+                  break
+              pos = 0
+              while pos < len(data):
+                  wd, mask, _, size = struct.unpack_from("iIII", data, pos)
+                  assert not mask & 0x4000, "inotify queue overflow"
+                  pos += 16
+                  name = os.fsdecode(data[pos:pos + size].split(b"\0")[0])
+                  pos += size
+                  if name.endswith(".php"):
+                      opened.add(str(watches[wd] / name))
+          os.close(fd)
+          files = sorted(opened & tracked)
+          print("Opened tracked PHP files:", len(files))
+          print("Path list SHA256:", hashlib.sha256("\n".join(files).encode()).hexdigest())
+          print("Additional PHP files in watched directories:", sorted(opened - tracked))
+          expected = sorted(name for name in tracked if not name.endswith(".blade.php") and
+                            ("/" not in name or name.split("/")[0] in
+                             {"app", "bootstrap", "config", "database", "public", "resources", "routes", "tests"}))
+          assert files == expected, sorted(set(expected) ^ set(files))[:10]
